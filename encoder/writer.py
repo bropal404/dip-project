@@ -3,7 +3,17 @@
 
 from __future__ import annotations
 
-from lib.format import GuHeader
+import struct
+
+from lib.format import ColorMode, GuHeader, GuQuantMode, pack_header
+
+_U32_MAX = 0xFFFFFFFF
+
+
+def _section(data: bytes) -> bytes:
+    if len(data) > _U32_MAX:
+        raise ValueError("section too large for a u32 length prefix")
+    return struct.pack(">I", len(data)) + data
 
 
 def write_gu(header: GuHeader, side_info: bytes, plane_payloads: list[bytes]) -> bytes:
@@ -13,5 +23,17 @@ def write_gu(header: GuHeader, side_info: bytes, plane_payloads: list[bytes]) ->
             plane_payloads - [Y] or [Y, Cb, Cr] bytes from encoder.entropy.encode_plane.
     Output: full file bytes: pack_header(header) + u32 len + side_info
             + for each plane (u32 len + payload).
+            Raise ValueError if the plane count does not match header.color_mode, or if
+            side_info is non-empty for FIXED mode.
     """
-    raise NotImplementedError
+    expected_planes = 1 if header.color_mode == ColorMode.GRAY else 3
+    if len(plane_payloads) != expected_planes:
+        raise ValueError(
+            f"color mode {header.color_mode.name} needs {expected_planes} plane payload(s), "
+            f"got {len(plane_payloads)}"
+        )
+    if header.quant_mode == GuQuantMode.FIXED and side_info:
+        raise ValueError("FIXED mode must not carry side information")
+    parts = [pack_header(header), _section(side_info)]
+    parts.extend(_section(p) for p in plane_payloads)
+    return b"".join(parts)
