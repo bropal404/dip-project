@@ -1,0 +1,36 @@
+[project]
+name = "adaptive-dct-compression"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "matplotlib>=3.11.2",
+    "numpy>=2.5.4",
+    "pillow>=13.0.0",
+    "scikit-image>=0.26.0",
+    "scipy>=1.18.1",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+    "ruff>=0.17.1",
+]
+
+# Root-level package layout (no src/ layout). Keep encoder/, decoder/,
+# evaluation/, lib/, tests/ importable from the project root with `uv run`.
+[tool.setuptools.packages.find]
+include = ["encoder*", "decoder*", "evaluation*", "lib*", "tests*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py", "*_test.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
