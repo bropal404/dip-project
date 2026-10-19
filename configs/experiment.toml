@@ -1,0 +1,13 @@
+# Experiment sweep: uv run python -m scripts.run_experiments configs/experiment.toml --out results/
+# Thresholds in [codec] must come from scripts/calibrate.py on data/calibration/ only.
+
+[experiment]
+name = "main"
+manifest = "data/manifest.csv"   # columns: path,category,split[,reference]
+split = "test"                   # evaluate on test images only
+qualities = [10, 20, 30, 40, 50, 60, 70, 80, 90]
+modes = ["fixed", "activity_only", "adaptive_no_filters", "full_pipeline"]
+
+[codec]
+# Any CodecConfig field except quality / quant_mode / deblocking / bilateral_texture.
+scale_formula = "inverse"
