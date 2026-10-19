@@ -1,22 +1,33 @@
+# OWNER: Gopal
 """Shared configuration, constants, and data structures for the adaptive DCT codec.
 
-Kept intentionally small: algorithm parameters, the JPEG luminance quantization
-matrix, block class labels, and the quantization-mode enum. Nothing else lives here.
+Kept intentionally small: algorithm parameters, the JPEG quantization matrices,
+block class codes, and the experiment-mode enum. Nothing else lives here.
+
+FROZEN CONTRACT: field names and meanings are shared by both owners. Add or change a
+field only after both Ujjwal and Gopal agree; tuning a default value is fine.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import Enum
+from enum import Enum, IntEnum
 from typing import Final
 
 import numpy as np
+
+from lib.format import GuQuantMode
 
 # ---------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------
 
 BLOCK_SIZE: Final[int] = 8
+
+# Level shift applied to every plane (Y, Cb, Cr) before the forward DCT and undone
+# after the inverse DCT. The CALLER does it: encoder/pipeline.py subtracts it,
+# decoder/reconstruction.py adds it back. transform.py never shifts.
+LEVEL_SHIFT: Final[float] = 128.0
 
 # Standard JPEG luminance quantization matrix (quality 50 basis).
 JPEG_LUMINANCE_QMATRIX: Final[np.ndarray] = np.array(
@@ -33,11 +44,20 @@ JPEG_LUMINANCE_QMATRIX: Final[np.ndarray] = np.array(
     dtype=np.float64,
 )
 
-# Frequency mask: low/mid vs high frequency for an 8x8 block (zig-zag index).
-# Positions 0..31 low/mid, 32..63 high frequency. Used by EdgeText constraint.
-_LOW_MID_MASK: Final[np.ndarray] = np.array(
-    [1 if k < 32 else 0 for k in range(64)], dtype=np.float64
-).reshape(8, 8)
+# Standard JPEG chrominance quantization matrix (quality 50 basis, Annex K).
+JPEG_CHROMINANCE_QMATRIX: Final[np.ndarray] = np.array(
+    [
+        [17, 18, 24, 47, 99, 99, 99, 99],
+        [18, 21, 26, 66, 99, 99, 99, 99],
+        [24, 26, 56, 99, 99, 99, 99, 99],
+        [47, 66, 99, 99, 99, 99, 99, 99],
+        [99, 99, 99, 99, 99, 99, 99, 99],
+        [99, 99, 99, 99, 99, 99, 99, 99],
+        [99, 99, 99, 99, 99, 99, 99, 99],
+        [99, 99, 99, 99, 99, 99, 99, 99],
+    ],
+    dtype=np.float64,
+)
 
 # Zig-zag order for an 8x8 block (row, col) pairs.
 ZIG_ZAG_ORDER: Final[list[tuple[int, int]]] = [
@@ -112,21 +132,39 @@ ZIG_ZAG_ORDER: Final[list[tuple[int, int]]] = [
 # ---------------------------------------------------------------------------
 
 
-class BlockClass(Enum):
-    """Structural class of a luma 8x8 block."""
+class BlockClass(IntEnum):
+    """Structural class of a luma 8x8 block. Values are the 2-bit codes stored in .gu."""
 
-    FLAT = "flat"
-    EDGE_TEXT = "edge_text"
-    TEXTURE = "texture"
+    FLAT = 0
+    EDGE_TEXT = 1
+    TEXTURE = 2
 
 
 class QuantMode(Enum):
-    """Quantization configuration for baselines/ablations."""
+    """The four experiment configurations (baselines / ablations)."""
 
     FIXED = "fixed"
     ACTIVITY_ONLY = "activity_only"
     ADAPTIVE_NO_FILTERS = "adaptive_no_filters"
     FULL_PIPELINE = "full_pipeline"
+
+    @property
+    def file_mode(self) -> GuQuantMode:
+        """Quantization mode written to the .gu header."""
+        return _FILE_MODE[self]
+
+    @property
+    def post_filters(self) -> bool:
+        """True if deblocking + Texture bilateral are enabled at decode time."""
+        return self is QuantMode.FULL_PIPELINE
+
+
+_FILE_MODE: Final[dict[QuantMode, GuQuantMode]] = {
+    QuantMode.FIXED: GuQuantMode.FIXED,
+    QuantMode.ACTIVITY_ONLY: GuQuantMode.ACTIVITY_ONLY,
+    QuantMode.ADAPTIVE_NO_FILTERS: GuQuantMode.ADAPTIVE,
+    QuantMode.FULL_PIPELINE: GuQuantMode.ADAPTIVE,
+}
 
 
 # ---------------------------------------------------------------------------
@@ -136,44 +174,93 @@ class QuantMode(Enum):
 
 @dataclass
 class CodecConfig:
-    """Configuration shared by encoder, decoder, and evaluation."""
+    """Configuration shared by encoder, decoder, and evaluation.
 
-    # Quantization mode.
-    quant_mode: QuantMode = QuantMode.ADAPTIVE_NO_FILTERS
+    Fields marked [header] are written to the .gu file; the decoder reads them from the
+    header, not from its own config. All other encoder fields affect only the encoder.
+    """
 
-    # Global quality scalar applied to the base JPEG matrix (0, 100].
-    quality: float = 50.0
+    # --- Mode / rate ------------------------------------------------- (shared)
+    quant_mode: QuantMode = QuantMode.ADAPTIVE_NO_FILTERS  # [header] via file_mode
+    quality: int = 50  # [header] IJG quality 1..100, applied to luma and chroma bases
 
-    # Activity scale: scale(B) = 2 * A_avg / (A(B) + A_avg), implemented
-    # literally per the proposal (documented in AGENTS.md and lib/config).
-    # Clamp to [scale_min, scale_max] for numerical stability.
-    scale_min: float = 0.25
-    scale_max: float = 4.0
+    # --- Colour / chroma ------------------------------------------- (Ujjwal)
+    chroma_subsample: bool = True  # [header] True -> YCBCR_420, False -> YCBCR_444
+    chroma_kernel: str = "gaussian"  # "gaussian" | "box" (3x3 anti-alias filter)
+    chroma_sigma: float = 1.0  # Gaussian sigma for the 3x3 kernel
 
-    # Classification thresholds (tuned on calibration images, never test).
-    flat_activity_max: float = 8.0
-    texture_activity_min: float = 25.0
-    edge_text_edge_density_min: float = 0.10
+    # --- Activity / edges ------------------------------------------ (Ujjwal)
+    edge_detector: str = "canny"  # "canny" | "sobel_otsu"
+    canny_sigma: float = 1.0
+    canny_low: float | None = None  # None -> skimage default
+    canny_high: float | None = None
 
-    # Structural-class constraints.
-    flat_scale_cap: float = 1.0  # Flat: scale must be <= 1
-    edge_text_high_freq_preserve: bool = True  # EdgeText: keep high freqs
-    texture_full_matrix: bool = True  # Texture: scale full matrix
+    # --- Classification (calibrate on data/calibration only) ------- (Ujjwal)
+    flat_activity_max: float = 8.0  # activity <= this -> Flat
+    edge_text_edge_density_min: float = 0.10  # else density >= this -> EdgeText, else Texture
 
-    # Reconstruction filters (independently switchable).
-    deblocking: bool = False
-    bilateral_texture: bool = False
+    # --- Activity scale ---------------------------------------------- (Ujjwal)
+    # "inverse" (agreed default): scale = (A + A_avg) / (2 * A_avg)
+    #     -> flat blocks finer (scale < 1), busy blocks coarser; matches proposal text.
+    # "literal": scale = 2 * A_avg / (A + A_avg), proposal formula as printed.
+    scale_formula: str = "inverse"
+    activity_eps: float = 1e-6  # floor on A_avg (constant images)
+    flat_scale_cap: float = 1.0  # Flat: scale <= this
 
-    # Chroma subsampling 4:2:0.
-    chroma_subsample: bool = True
+    # --- Scale table / side info ---------------------------------- (shared)
+    n_scales: int = 16  # [header] -> 4-bit index; side info = 2 + 4 = 6 bits/block
+    scale_min: float = 0.5  # [header] log-spaced table endpoints; scales are clipped here
+    scale_max: float = 4.0  # [header]
 
-    # Side information: bits per block to record class + scale index.
-    side_info_bits_per_block: float = 4.0
+    # --- Quantization --------------------------------------------- (Gopal)
+    # EdgeText: zig-zag positions < edge_cutoff (anti-diagonals u+v <= 6) are scaled,
+    # positions >= edge_cutoff keep the unscaled quality matrix.
+    edge_cutoff: int = 28  # [header]
+
+    # --- Reconstruction / post-processing ------------------------- (Gopal)
+    chroma_upsample: str = "bilinear"  # "nearest" | "bilinear" | "bicubic"
+    deblocking: bool = False  # decode-time switch, not stored in .gu
+    bilateral_texture: bool = False  # decode-time switch, not stored in .gu
+    deblock_alpha: float = 20.0  # max boundary step treated as artifact
+    deblock_beta: float = 6.0  # max step inside each side of the boundary
+    bilateral_sigma_spatial: float = 1.5
+    bilateral_sigma_range: float = 20.0
+    bilateral_window: int = 5
+
+    @classmethod
+    def for_experiment(cls, mode: QuantMode, quality: int, **overrides: object) -> CodecConfig:
+        """Config for one experiment cell; post-filters follow mode.post_filters."""
+        cfg = cls(
+            quant_mode=mode,
+            quality=quality,
+            deblocking=mode.post_filters,
+            bilateral_texture=mode.post_filters,
+            **overrides,  # type: ignore[arg-type]
+        )
+        cfg.validate()
+        return cfg
 
     def validate(self) -> None:
-        if not (0.0 < self.quality <= 100.0):
-            raise ValueError(f"quality must be in (0, 100], got {self.quality}")
+        """Raise ValueError if any field is out of range."""
+        if not (1 <= self.quality <= 100):
+            raise ValueError(f"quality must be in [1, 100], got {self.quality}")
+        if self.chroma_kernel not in ("gaussian", "box"):
+            raise ValueError(f"unknown chroma_kernel {self.chroma_kernel!r}")
+        if self.edge_detector not in ("canny", "sobel_otsu"):
+            raise ValueError(f"unknown edge_detector {self.edge_detector!r}")
+        if self.scale_formula not in ("inverse", "literal"):
+            raise ValueError(f"unknown scale_formula {self.scale_formula!r}")
         if not (0.0 < self.scale_min <= self.scale_max):
             raise ValueError("require 0 < scale_min <= scale_max")
+        if not (2 <= self.n_scales <= 256):
+            raise ValueError("n_scales must be in [2, 256]")
+        if not (0 <= self.edge_cutoff <= 64):
+            raise ValueError("edge_cutoff must be in [0, 64]")
         if self.flat_scale_cap <= 0:
             raise ValueError("flat_scale_cap must be positive")
+        if not (0.0 <= self.edge_text_edge_density_min <= 1.0):
+            raise ValueError("edge_text_edge_density_min must be in [0, 1]")
+        if self.chroma_upsample not in ("nearest", "bilinear", "bicubic"):
+            raise ValueError(f"unknown chroma_upsample {self.chroma_upsample!r}")
+        if self.bilateral_window < 3 or self.bilateral_window % 2 == 0:
+            raise ValueError("bilateral_window must be odd and >= 3")

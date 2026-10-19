@@ -1,7 +1,7 @@
-"""Evaluation metrics: PSNR, SSIM, bpp, blocking, optional OCR.
+# OWNER: Gopal
+"""Evaluation metrics: PSNR, SSIM, bpp, side-info fraction, blocking.
 
-OCR is optional (pytesseract not a hard dependency); functions degrade
-gracefully when OCR tooling is unavailable.
+OCR lives in evaluation/ocr.py (Ujjwal).
 """
 
 from __future__ import annotations
@@ -71,15 +71,10 @@ def blocking_metric(image: np.ndarray, block_size: int = 8) -> float:
     return float(np.mean(discs))
 
 
-def ocr_cer(image_path: str) -> Optional[float]:
-    """OCR character error rate on a text-bearing image.
-
-    Requires pytesseract + tesseract; returns None if unavailable or if no
-    reference text is supplied. Intended as a separate task-level metric.
+def side_info_fraction(side_info_bytes: int, total_bytes: int) -> float:
     """
-    try:
-        pass  # type: ignore
-    except Exception:
-        return None
-    # No reference text available in this helper; caller must supply ground truth.
-    return None
+    Input:  side_info_bytes - bytes of the SIDE INFO section (incl. its length field);
+            total_bytes - full .gu file size.
+    Output: side_info_bytes / total_bytes in [0, 1]. Raise ValueError if total_bytes <= 0.
+    """
+    raise NotImplementedError

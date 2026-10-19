@@ -5,3 +5,10 @@
 AGENTS.md
 TODO.md
 *.zip
+
+# Datasets and generated outputs (share images outside git; data/manifest.csv is tracked)
+data/calibration/*
+data/test/*
+!data/calibration/.gitkeep
+!data/test/.gitkeep
+results/
