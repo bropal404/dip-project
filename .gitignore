@@ -2,8 +2,6 @@
 */__pycache__/
 *.py[cod]
 .ruff_cache/
-AGENTS.md
-TODO.md
 *.zip
 
 # Datasets and generated outputs (share images outside git; data/manifest.csv is tracked)

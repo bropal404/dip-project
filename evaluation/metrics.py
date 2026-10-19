@@ -77,4 +77,8 @@ def side_info_fraction(side_info_bytes: int, total_bytes: int) -> float:
             total_bytes - full .gu file size.
     Output: side_info_bytes / total_bytes in [0, 1]. Raise ValueError if total_bytes <= 0.
     """
-    raise NotImplementedError
+    if total_bytes <= 0:
+        raise ValueError("total_bytes must be positive")
+    if not (0 <= side_info_bytes <= total_bytes):
+        raise ValueError(f"side_info_bytes {side_info_bytes} not in [0, {total_bytes}]")
+    return side_info_bytes / total_bytes

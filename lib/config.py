@@ -252,8 +252,8 @@ class CodecConfig:
             raise ValueError(f"unknown scale_formula {self.scale_formula!r}")
         if not (0.0 < self.scale_min <= self.scale_max):
             raise ValueError("require 0 < scale_min <= scale_max")
-        if not (2 <= self.n_scales <= 256):
-            raise ValueError("n_scales must be in [2, 256]")
+        if not (2 <= self.n_scales <= 255):
+            raise ValueError("n_scales must be in [2, 255] (stored as u8)")
         if not (0 <= self.edge_cutoff <= 64):
             raise ValueError("edge_cutoff must be in [0, 64]")
         if self.flat_scale_cap <= 0:
