@@ -109,34 +109,47 @@ Until then, mock the other person's functions in your own tests, or test on a si
 
 ---
 
-## 5. Gopal
+## Gopal
+
+**Status: all Gopal code done (2026-10-19).** `uv run pytest` gives 142 passed, 31 skipped (Ujjwal's stub tests,
+plus 5 end-to-end tests that wait for `encoder.pipeline`). Until Ujjwal's functions are implemented, the decoder is tested
+through the doubles in [tests/fakes.py](tests/fakes.py) (the `fake_ujjwal` fixture). Sanity check on `skimage.data.astronaut()`
+(512×512), FIXED mode: 0.82 bpp at 32.0 dB for quality 50. Pillow's libjpeg gives 0.85 bpp at 32.1 dB at the same quality.
 
 ### Shared infrastructure
-- [x] [lib/config.py](lib/config.py): all fields, `LEVEL_SHIFT`, mode mapping, `for_experiment`, `validate` (tested in `tests/test_config.py`)
-- [ ] [lib/bitio.py](lib/bitio.py): `BitWriter`, `BitReader` (MSB first, final byte padded with 1-bits)
-- [ ] [lib/format.py](lib/format.py): `pack_header`, `unpack_header`
+- [x] [lib/config.py](lib/config.py): all fields added, `_LOW_MID_MASK` and `side_info_bits_per_block` removed, mode mapping added. `n_scales` ≤ 255 (stored as u8).
+- [x] [lib/bitio.py](lib/bitio.py): `BitWriter`, `BitReader` (+ `peek`, `skip`, `bit_length`)
+- [x] [lib/format.py](lib/format.py): `pack_header`, `unpack_header`, plus helpers **`plane_sizes(header)`** and **`block_grid(h, w)`**. Ujjwal's encoder should use these so the plane sizes match the decoder's.
 
 ### Frequency domain (used by Ujjwal's encoder pipeline)
-- [ ] [encoder/transform.py](encoder/transform.py): `dct2_blocks`, `idct2_blocks` (orthonormal, no level shift), `zigzag`, `inverse_zigzag`
-- [ ] [encoder/quantization.py](encoder/quantization.py): `quality_scaled_matrix` (IJG formula), `low_mid_mask` (zig-zag order),
-      `block_qmatrix`, `build_qmatrices`, `chroma_qmatrix`, `quantize`, `dequantize`
-- [ ] [encoder/entropy.py](encoder/entropy.py): Annex K tables, `size_category`, `build_huffman_codes`, `rle_ac`, `encode_plane`, `decode_plane`
+- [x] [encoder/transform.py](encoder/transform.py): `dct2_blocks`, `idct2_blocks` (orthonormal), `zigzag`, `inverse_zigzag`
+- [x] [encoder/quantization.py](encoder/quantization.py): `quality_scaled_matrix` (IJG formula, clipped to 1..255), `low_mid_mask`,
+      `block_qmatrix`, `build_qmatrices`, `chroma_qmatrix`, `quantize`, `dequantize`. Matrix entries are rounded to integers ≥ 1.
+- [x] [encoder/entropy.py](encoder/entropy.py): Annex K tables, `size_category`, `build_huffman_codes`, `rle_ac`, `encode_plane`, `decode_plane`
 
 ### Decoder
-- [ ] [decoder/bitstream.py](decoder/bitstream.py): `parse_gu`, raising `GuFormatError` on bad magic, truncation, wrong plane count or trailing bytes
-- [ ] [decoder/reconstruction.py](decoder/reconstruction.py): `reconstruct_plane`, `upsample_chroma` (nearest / bilinear / bicubic), `reconstruct_image(parsed, cfg)`
-- [ ] [decoder/filters.py](decoder/filters.py): `deblock` (H.264-style, `deblock_alpha` / `deblock_beta`), `bilateral_texture` (Texture blocks only)
-- [ ] [decoder/pipeline.py](decoder/pipeline.py): `decode_gu(data, cfg)`, `decode_file(src, cfg)`. The filters are switched by `cfg.deblocking` and `cfg.bilateral_texture`.
-- [ ] [decoder/output.py](decoder/output.py): `show_image` (matplotlib), `save_bmp`
-- [ ] [scripts/cli.py](scripts/cli.py): `tobmp`, `encode`, `decode` (`-o`, `--show`, `--deblock`, `--bilateral`)
+- [x] [decoder/bitstream.py](decoder/bitstream.py): `parse_gu` with validation (`GuFormatError`)
+- [x] [decoder/reconstruction.py](decoder/reconstruction.py): `reconstruct_plane`, `upsample_chroma` (nearest / bilinear / cubic B-spline), `reconstruct_image`
+- [x] [decoder/filters.py](decoder/filters.py): `deblock` (H.264-style, α/β thresholds), `bilateral_texture` (Texture blocks only), `texture_pixel_mask`
+- [x] [decoder/pipeline.py](decoder/pipeline.py): `decode_gu`, `decode_file`. Order: deblock, then bilateral. Bilateral only runs on ADAPTIVE streams.
+- [x] [decoder/output.py](decoder/output.py): `show_image` (matplotlib), `save_bmp`
+- [x] [scripts/cli.py](scripts/cli.py): `tobmp`, `encode`, `decode` (`-o`, `--show`, `--deblock`, `--bilateral`, `--upsample`)
 
 ### Metrics
-- [ ] [evaluation/metrics.py](evaluation/metrics.py): PSNR, SSIM, bpp and blocking already exist; review and test them. Implement `side_info_fraction`.
+- [x] [evaluation/metrics.py](evaluation/metrics.py): PSNR, SSIM, bpp and blocking reviewed and tested; `side_info_fraction` implemented
 
 ### Tests
-`tests/test_bitio.py`, `test_format.py`, `test_transform.py`, `test_quantization.py`,
-`test_entropy.py`, `test_bitstream.py`, `test_reconstruction.py`, `test_filters.py`,
-`test_end_to_end.py`, `test_metrics.py` (`test_config.py` is done)
+- [x] `tests/test_bitio.py`, `test_format.py`, `test_transform.py`, `test_quantization.py`, `test_entropy.py`,
+      `test_bitstream.py`, `test_reconstruction.py`, `test_filters.py`, `test_end_to_end.py`, `test_metrics.py`
+- [x] `tests/fakes.py` and `tests/conftest.py`: doubles for Ujjwal's functions, used by the `fake_ujjwal` fixture
+
+### Contract notes for Ujjwal (follow these so the real encoder matches the decoder)
+- `subsample_420` must keep **co-sited** samples, i.e. `low-pass(plane)[::2, ::2]`. `upsample_chroma` assumes this.
+- Pad each plane **after** subsampling, to `block_grid(*plane_sizes(header)[i])`.
+- Subtract `LEVEL_SHIFT` before `dct2_blocks` on every plane. Luma uses `build_qmatrices(header, class_map, scale_idx)`; chroma uses `chroma_qmatrix(quality)`.
+- Quantize with `quantize()` and code each plane with `encode_plane(q, is_luma)`. Plane order: Y, Cb, Cr.
+- `encode_image` must return `info["total_bytes"]` and `info["side_info_bytes"]`; the CLI prints both.
+- `tests/fakes.py` contains a working reference for each of your functions the decoder uses. Use them as a cross-check for your implementations, not as code to copy.
 
 ---
 

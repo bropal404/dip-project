@@ -1,0 +1,423 @@
+# Documentation: Adaptive DCT Codec (`.gu`)
+
+This is the reference for the CLI, the `.gu` file format, the codec pipeline, configuration and testing.
+For the work split and status, see `TODO.md`. For the project summary and the deviations from the
+proposal, see [README.md](README.md).
+
+> **Status (2026-10-19).** The decoder side is implemented and tested: frequency domain, entropy coding,
+> `.gu` parsing, reconstruction, filters, metrics and CLI. The encoder side is still stubs: colour, blocks,
+> activity, classification, scale, side info, writer and pipeline. Until those are done, the CLI commands
+> `tobmp` and `encode` exit with code 2. `decode` also exits with code 2, because the decoder calls the
+> encoder side's colour, block and side-info functions.
+
+---
+
+## 1. Quick start
+
+```bash
+uv sync                      # install dependencies (Python ≥ 3.12)
+uv run pytest                # run tests
+uv run ruff check .          # lint
+
+uv run python -m scripts.cli tobmp  photo.png photo.bmp
+uv run python -m scripts.cli encode photo.png photo.gu --quality 50 --mode adaptive
+uv run python -m scripts.cli decode photo.gu -o photo_out.bmp
+uv run python -m scripts.cli decode photo.gu --show --deblock --bilateral
+```
+
+---
+
+## 2. CLI reference
+
+Entry point: [scripts/cli.py](scripts/cli.py). Run it as `uv run python -m scripts.cli <command> ...`.
+`--help` works on every command.
+
+### `tobmp`: standardize an input image
+
+```
+tobmp SRC DST
+```
+
+| Argument | Meaning |
+|---|---|
+| `SRC` | Any image Pillow can read (PNG, JPEG, TIFF, BMP, ...) |
+| `DST` | Output path for a 24-bit RGB `.bmp` file |
+
+Alpha is composited onto white, grayscale is copied into all three channels, and 16-bit images are scaled down to 8 bits.
+You don't need this step before `encode`, which accepts any of these formats directly. It exists so that every experiment
+can start from the same standardized files.
+
+### `encode`: image → `.gu`
+
+```
+encode SRC DST [--quality Q] [--mode {fixed,activity_only,adaptive}]
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `SRC` | — | Input image (any Pillow-readable format) |
+| `DST` | — | Output `.gu` file |
+| `--quality` | `50` | IJG quality, 1–100. Scales both the luma and chroma base matrices. |
+| `--mode` | `adaptive` | `fixed`: standard JPEG matrices with no adaptation. `activity_only`: per-block scale from activity, ignoring class. `adaptive`: per-block scale plus the class rules. |
+
+Prints a line like:
+
+```
+photo.png -> photo.gu: 512x512, 26954 bytes, 0.823 bpp, side info 1.5%
+```
+
+The byte count is the size of the **whole file**: header, side info and coefficients.
+
+### `decode`: `.gu` → image
+
+```
+decode SRC [-o OUT.bmp] [--show] [--deblock] [--bilateral] [--upsample {nearest,bilinear,bicubic}]
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `SRC` | — | Input `.gu` file |
+| `-o`, `--output` | — | Write the decoded image as a 24-bit BMP |
+| `--show` | off | Display the image in a matplotlib window |
+| `--deblock` | off | Apply the 8×8 boundary deblocking filter |
+| `--bilateral` | off | Apply the bilateral filter to Texture blocks only. Runs only on `adaptive` files; otherwise a note is printed and the filter is skipped. |
+| `--upsample` | `bilinear` | How chroma is interpolated back to full size |
+
+You must give at least one of `-o` and `--show`. The filters are chosen when you decode, so the same `.gu` file can be
+decoded with and without them.
+
+Prints a line like:
+
+```
+decoded photo.gu: 512x512, mode ADAPTIVE, quality 50, deblock=True, bilateral=True, 0.09s
+```
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Success |
+| 1 | User or data error: missing file, invalid argument, or a malformed or truncated `.gu` file. The message is printed to stderr as `error: ...`. |
+| 2 | A pipeline step is not implemented yet, or argparse rejected the arguments |
+
+### The four experiment configurations
+
+How the four baseline and ablation configurations map to CLI flags:
+
+| Configuration | `encode --mode` | `decode` flags |
+|---|---|---|
+| Fixed quantization | `fixed` | — |
+| Activity-only | `activity_only` | — |
+| Adaptive, no post-processing | `adaptive` | — |
+| Full pipeline | `adaptive` | `--deblock --bilateral` |
+
+---
+
+## 3. The `.gu` file format (version 1)
+
+Defined in [lib/format.py](lib/format.py), which is the frozen contract between the encoder and the decoder.
+`.gu` is a **custom container**. Its coefficients use JPEG's entropy-coding scheme, but it is **not** a JPEG/JFIF file
+and no standard viewer can open it.
+
+### 3.1 Layout
+
+All multi-byte integers are big-endian.
+
+```
++--------------------+  26 bytes
+| HEADER             |
++--------------------+
+| u32 side_len       |
+| side_len bytes     |  SIDE INFO   (0 bytes in FIXED mode)
++--------------------+
+| u32 len | Y data   |
+| u32 len | Cb data  |  PAYLOAD     (Y only for GRAY)
+| u32 len | Cr data  |
++--------------------+  end of file (no trailing bytes allowed)
+```
+
+### 3.2 Header (26 bytes)
+
+| Offset | Size | Field | Values |
+|---|---|---|---|
+| 0 | 4 | `magic` | `b"GU01"` |
+| 4 | 1 | `version` | `1` |
+| 5 | 4 | `width` | Original width in pixels, before padding (≥ 1) |
+| 9 | 4 | `height` | Original height in pixels, before padding (≥ 1) |
+| 13 | 1 | `color_mode` | `0` GRAY, `1` YCbCr 4:2:0, `2` YCbCr 4:4:4 |
+| 14 | 1 | `quant_mode` | `0` FIXED, `1` ACTIVITY_ONLY, `2` ADAPTIVE |
+| 15 | 1 | `quality` | 1–100 |
+| 16 | 1 | `n_scales` | Size of the scale table, 2–255 |
+| 17 | 4 | `scale_min` | f32, > 0 |
+| 21 | 4 | `scale_max` | f32, ≥ `scale_min` |
+| 25 | 1 | `edge_cutoff` | Zig-zag index, 0–64, where EdgeText scaling stops |
+
+The decoder takes **every** codec parameter from this header, never from its own configuration.
+Use values that f32 represents exactly, such as `0.5` and `4.0`, so the encoder and decoder build the same scale table.
+
+### 3.3 Planes
+
+`lib.format.plane_sizes(header)` gives each plane's unpadded size, in payload order:
+
+| `color_mode` | Planes |
+|---|---|
+| GRAY | Y `(H, W)` |
+| YCbCr 4:2:0 | Y `(H, W)`, Cb and Cr `(⌈H/2⌉, ⌈W/2⌉)` |
+| YCbCr 4:4:4 | Y, Cb, Cr all `(H, W)` |
+
+Each plane is padded to a multiple of 8 by repeating its edge pixels, and coded as a grid of
+`lib.format.block_grid(h, w) = (⌈h/8⌉, ⌈w/8⌉)` blocks in raster order. Chroma subsampling keeps every second pixel
+(`plane[::2, ::2]` after the low-pass filter), and the decoder's upsampling assumes this.
+
+### 3.4 Side info
+
+Defined in [lib/sideinfo.py](lib/sideinfo.py). There is one entry per **luma** block, in raster order, packed MSB-first:
+
+| Bits | Field |
+|---|---|
+| 2 | Class: `0` Flat, `1` EdgeText, `2` Texture (`3` is invalid) |
+| ⌈log₂ `n_scales`⌉ | Scale index into the table |
+
+With the defaults (`n_scales = 16`), that is 6 bits per block. The last byte is padded with 1-bits.
+In ACTIVITY_ONLY mode the class field is still written, with every block marked Texture, so the layout stays the same.
+
+**Scale table:** `n_scales` values spaced logarithmically from `scale_min` to `scale_max`. A block's scale is
+`table[scale_idx]`.
+
+### 3.5 Entropy-coded plane payload
+
+Implemented in [encoder/entropy.py](encoder/entropy.py). It follows JPEG baseline coding of quantized
+coefficients:
+
+- **DC:** the difference from the previous block's DC, in raster order (the predictor starts at 0 for each plane).
+  This is coded as a Huffman code for the size category (0–11), followed by that many amplitude bits.
+- **AC:** coefficients 1–63 in zig-zag order, as `(run, size)` symbols plus amplitude bits.
+  `ZRL` (`0xF0`) stands for 16 zeros; `EOB` (`0x00`) ends the block early. EOB is omitted when the last coefficient is non-zero.
+- **Amplitude bits:** negative values are written in one's complement, as in JPEG.
+- **Huffman tables:** the standard JPEG Annex K tables. Luma DC/AC tables code Y; chroma DC/AC tables code Cb and Cr. The tables are not stored in the file.
+- **Range:** DC differences up to ±2047 and AC values up to ±1023. Larger values raise `ValueError` when encoding.
+- **Padding:** the final byte is padded with 1-bits. There is no `0xFF00` byte stuffing, because section lengths are explicit.
+
+### 3.6 Validation
+
+`decoder.bitstream.parse_gu` and `decoder.reconstruction.reconstruct_image` raise `GuFormatError`, a subclass of
+`ValueError`, for any of these:
+
+- bad magic, an unsupported version, or invalid header fields or enum values
+- any truncated section
+- the wrong number of planes for the colour mode
+- side info present in a FIXED file, or missing in an adaptive one
+- trailing bytes after the last plane
+- invalid Huffman codes, runs that go past the end of a block, extra trailing bits, or padding that is not all ones
+
+---
+
+## 4. Pipeline
+
+### 4.1 Encoder ([encoder/pipeline.py](encoder/pipeline.py))
+
+```
+load_image ─► rgb_to_ycbcr ─► lowpass_chroma + subsample_420 (Cb, Cr)
+          ─► pad_to_multiple ─► split_blocks
+luma only: gradient_magnitude / edge_map ─► block_activity / block_edge_density
+          ─► classify_blocks ─► activity_scale ─► apply_class_constraints ─► scale_to_index
+every plane: − LEVEL_SHIFT (128) ─► dct2_blocks ─► quantize(build_qmatrices | chroma_qmatrix)
+          ─► encode_plane ─► write_gu (header + side info + planes)
+```
+
+### 4.2 Decoder ([decoder/pipeline.py](decoder/pipeline.py))
+
+```
+parse_gu ─► unpack_side_info ─► build_qmatrices (luma) / chroma_qmatrix
+        ─► decode_plane ─► dequantize ─► idct2_blocks ─► + LEVEL_SHIFT ─► merge_blocks ─► crop
+        ─► upsample_chroma ─► ycbcr_to_rgb
+        ─► [deblock] ─► [bilateral_texture]  (Texture blocks only, ADAPTIVE only)
+        ─► clip to 0..255, round ─► uint8 RGB
+```
+
+### 4.3 Block analysis (encoder, luma only)
+
+| Quantity | Definition |
+|---|---|
+| Gradient activity `A(B)` | Mean Sobel gradient magnitude `√(Gx² + Gy²)` over the block's 64 pixels |
+| Edge density `E(B)` | Fraction of the block's pixels marked as edges (`canny` or `sobel_otsu`) |
+| `A_avg` | Mean of `A(B)` over the image, at least `activity_eps` |
+| Class | `A ≤ flat_activity_max` → Flat; else `E ≥ edge_text_edge_density_min` → EdgeText; else Texture |
+| Scale (`inverse`, the default) | `(A + A_avg) / (2·A_avg)`: 0.5 at A = 0, 1 at A = A_avg |
+| Scale (`literal`) | `2·A_avg / (A + A_avg)`: the proposal's printed formula, kept as an ablation |
+| Constraints | Flat blocks: scale ≤ `flat_scale_cap`. Then every scale is clipped to `[scale_min, scale_max]` and mapped to the nearest table index (in log domain). |
+
+### 4.4 Quantization ([encoder/quantization.py](encoder/quantization.py))
+
+**Base matrices.** The standard JPEG luma and chroma tables, scaled by the IJG quality rule:
+`s = 5000/q` if `q < 50`, else `200 − 2q`. Each entry becomes `⌊(base · s + 50) / 100⌋`, clipped to 1–255.
+At quality 50 the base matrices are unchanged.
+
+**Per-block luma matrix:**
+
+| File mode | Flat | EdgeText | Texture |
+|---|---|---|---|
+| FIXED | `Q` | `Q` | `Q` |
+| ACTIVITY_ONLY | `Q·s` | `Q·s` | `Q·s` |
+| ADAPTIVE | `Q·s` | `Q·s` on zig-zag positions `< edge_cutoff`; `Q` on the rest | `Q·s` |
+
+Here `Q` is the quality-scaled base matrix and `s` is the block's scale. Every entry is rounded to an integer ≥ 1.
+With `edge_cutoff = 28`, the scaled region is exactly the anti-diagonals with `u + v ≤ 6`.
+Chroma always uses the quality-scaled chroma matrix, with no adaptation.
+
+Quantization is `round(coeff / q)` and dequantization is `level × q`.
+
+### 4.5 Post-processing ([decoder/filters.py](decoder/filters.py))
+
+**Deblocking.** Each 8×8 boundary has pixels `p1 p0 | q0 q1` on either side. A boundary is filtered only when all
+three of these hold:
+
+- `|p0 − q0| < deblock_alpha`: a small step, likely a quantization artifact rather than a real edge
+- `|p1 − p0| < deblock_beta`
+- `|q1 − q0| < deblock_beta`
+
+The last two mean both sides are locally smooth. When a boundary is filtered:
+
+```
+delta = (4(q0 − p0) + (p1 − q1)) / 8
+p0 += delta     q0 −= delta     p1 += delta/2     q1 −= delta/2
+```
+
+This turns a step into a smooth monotone ramp. Vertical boundaries are filtered first, then horizontal ones.
+No side information is needed.
+
+**Bilateral filter.** Each output pixel is a weighted average of its `bilateral_window × bilateral_window`
+neighbours. Each neighbour's weight is `exp(−d²/2σs²) · exp(−‖ΔI‖²/2σr²)`, where `d` is the distance to the
+neighbour, `ΔI` is the colour difference across all channels, and `σs`, `σr` are `bilateral_sigma_spatial` and
+`bilateral_sigma_range`. Only pixels in Texture blocks are replaced; Flat and EdgeText pixels are left exactly as
+they were.
+
+---
+
+## 5. Configuration reference
+
+All parameters live in `CodecConfig` in [lib/config.py](lib/config.py). **[header]** marks fields that are written into
+the `.gu` file, so the decoder reads them from the file, not from its own config. Call `cfg.validate()` after changing
+any field.
+
+| Field | Default | Used by | Meaning |
+|---|---|---|---|
+| `quant_mode` | `ADAPTIVE_NO_FILTERS` | both | One of the 4 experiment configs. Written as `quant_mode.file_mode` **[header]** |
+| `quality` | `50` | both | IJG quality, 1–100 **[header]** |
+| `chroma_subsample` | `True` | encoder | `True` → 4:2:0, `False` → 4:4:4 **[header]** |
+| `chroma_kernel` | `"gaussian"` | encoder | Chroma low-pass kernel: `"gaussian"` or `"box"` (3×3) |
+| `chroma_sigma` | `1.0` | encoder | Gaussian sigma of that kernel |
+| `edge_detector` | `"canny"` | encoder | `"canny"` or `"sobel_otsu"` |
+| `canny_sigma` | `1.0` | encoder | Canny smoothing sigma |
+| `canny_low`, `canny_high` | `None` | encoder | Canny thresholds (`None` uses the scikit-image defaults) |
+| `flat_activity_max` | `8.0` | encoder | Activity at or below this means Flat (calibrate on `data/calibration/`) |
+| `edge_text_edge_density_min` | `0.10` | encoder | Edge density at or above this means EdgeText |
+| `scale_formula` | `"inverse"` | encoder | `"inverse"` or `"literal"` (see 4.3) |
+| `activity_eps` | `1e-6` | encoder | Lower bound for `A_avg` |
+| `flat_scale_cap` | `1.0` | encoder | Maximum scale for Flat blocks |
+| `n_scales` | `16` | both | Scale table size, 2–255 **[header]** |
+| `scale_min`, `scale_max` | `0.5`, `4.0` | both | Scale table endpoints **[header]** |
+| `edge_cutoff` | `28` | both | EdgeText low/mid cut-off, as a zig-zag index **[header]** |
+| `chroma_upsample` | `"bilinear"` | decoder | `"nearest"`, `"bilinear"` or `"bicubic"` |
+| `deblocking` | `False` | decoder | Deblocking on/off |
+| `bilateral_texture` | `False` | decoder | Texture-only bilateral filter on/off |
+| `deblock_alpha`, `deblock_beta` | `20.0`, `6.0` | decoder | Deblocking thresholds (see 4.5) |
+| `bilateral_sigma_spatial` | `1.5` | decoder | Spatial sigma, in pixels |
+| `bilateral_sigma_range` | `20.0` | decoder | Range sigma, in intensity levels |
+| `bilateral_window` | `5` | decoder | Window size (odd, ≥ 3) |
+
+**Experiment presets.** `CodecConfig.for_experiment(mode, quality, **overrides)` sets both filter switches from
+`mode.post_filters`; they are on only for `FULL_PIPELINE`.
+
+| `QuantMode` | `file_mode` | `post_filters` |
+|---|---|---|
+| `FIXED` | FIXED | no |
+| `ACTIVITY_ONLY` | ACTIVITY_ONLY | no |
+| `ADAPTIVE_NO_FILTERS` | ADAPTIVE | no |
+| `FULL_PIPELINE` | ADAPTIVE | yes |
+
+---
+
+## 6. Python API
+
+```python
+import numpy as np
+from lib.config import CodecConfig, QuantMode
+from encoder.io import load_image
+from encoder.pipeline import encode_image
+from decoder.pipeline import decode_gu
+from evaluation.metrics import psnr, ssim, bpp, blocking_metric, side_info_fraction
+
+img = load_image("photo.png")                                  # uint8 (H, W, 3)
+cfg = CodecConfig.for_experiment(QuantMode.FULL_PIPELINE, quality=50)
+
+data, info = encode_image(img, cfg)                            # .gu bytes + byte counts, class map
+rgb, dinfo = decode_gu(data, cfg)                              # uint8 (H, W, 3)
+
+h, w = img.shape[:2]
+print(bpp(len(data), h, w), psnr(img, rgb), ssim(img, rgb), blocking_metric(rgb),
+      side_info_fraction(info["side_info_bytes"], info["total_bytes"]))
+```
+
+| Function | Returns |
+|---|---|
+| `encode_image(rgb, cfg)` | `(bytes, info)`. `info` holds `class_map`, `scale_idx`, `header_bytes`, `side_info_bytes`, `payload_bytes`, `total_bytes`. |
+| `decode_gu(data, cfg)` / `decode_file(path, cfg)` | `(rgb_uint8, info)`. `info` holds `header`, `class_map`, `deblocking`, `bilateral` (whether each filter actually ran), `decode_s`. |
+| `parse_gu(data)` | `ParsedGu(header, side_info, plane_payloads)` |
+
+### Metrics ([evaluation/metrics.py](evaluation/metrics.py))
+
+| Function | Meaning |
+|---|---|
+| `psnr(a, b)` | PSNR in dB with peak 255 (`inf` if the images are identical) |
+| `ssim(a, b)` | SSIM via scikit-image (multichannel for RGB); `None` if scikit-image is missing |
+| `bpp(total_bytes, h, w)` | Bits per pixel. Always pass the **whole file size.** |
+| `blocking_metric(img)` | Mean absolute pixel difference across the 8×8 grid lines. Lower is better. |
+| `side_info_fraction(side, total)` | Fraction of the file taken by side info |
+
+OCR character error rate is in `evaluation/ocr.py`. It is optional (it needs pytesseract) and is reported as a separate,
+task-level metric.
+
+---
+
+## 7. Testing
+
+```bash
+uv run pytest                  # all tests
+uv run pytest tests/test_entropy.py -v
+```
+
+- Each test file belongs to the same person as the module it tests.
+- **`fake_ujjwal` fixture** ([tests/conftest.py](tests/conftest.py)): replaces the not-yet-written encoder-side functions
+  that the decoder calls with the reference versions in [tests/fakes.py](tests/fakes.py), so the whole decode path can be
+  tested now. `fakes.reference_encode(img, cfg, class_map=None, scale_idx=None)` builds valid `.gu` files with any class
+  and scale map you choose.
+- **`*_real_encoder` tests** in [tests/test_end_to_end.py](tests/test_end_to_end.py) use the real `encoder.pipeline` and
+  skip until it is implemented.
+- **What the tests cover:** bit I/O, header round trips and corrupted headers, DCT orthonormality, zig-zag order,
+  quantization rules for every mode, class and scale, completeness of the Annex K tables, entropy coding round trips
+  (including ZRL, full blocks, extreme values, and truncation at every byte), stream validation, chroma upsampling,
+  filter behaviour (step reduction, real edges kept, Texture-only masking), and end-to-end PSNR across all four modes.
+
+---
+
+## 8. Data and reproducibility
+
+- `data/calibration/`: images for tuning thresholds and filter parameters. **Never tune on `data/test/`.**
+- `data/test/`: evaluation images.
+- `data/manifest.csv`: lists every image with its category (`photo`, `document`, `mixed`) and its split.
+- `results/`: generated output. It is git-ignored; reproduce it with `scripts/run_experiments.py`.
+- The images themselves are git-ignored and shared outside the repository.
+- Everything is deterministic: there is no randomness in the codec, and encoding the same image with the same config gives identical bytes.
+
+---
+
+## 9. Limitations
+
+- `.gu` is a custom format; no standard JPEG viewer or library can open it.
+- JPEG markers are a different size from the `.gu` header, so total sizes are not byte-for-byte comparable with `.jpg` files.
+  Compare configurations against each other within `.gu`, where the entropy coder is identical for all four.
+- Huffman tables are fixed (Annex K), not optimized per image.
+- Only luma is adapted; chroma uses the fixed quality-scaled matrix.
+- Bicubic chroma upsampling is cubic B-spline interpolation (`scipy.ndimage.map_coordinates` with `order=3`).
+- The bilateral filter is a direct implementation of the filter equation (no fast approximation), costing O(H·W·window²).
