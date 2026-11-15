@@ -6,8 +6,9 @@ Edit someone else's file only after talking to them.
 - **Ujjwal: encoder and spatial analysis.** Turns pixels into class maps and quantization scales, writes the `.gu` file, runs calibration and experiments.
 - **Gopal: frequency domain and decoder.** DCT, quantization matrices, entropy coding, parsing, reconstruction, filters, metrics, CLI.
 
-**Status (2026-10-19):** The scaffolding is done. Every function is a stub whose docstring gives its inputs and
-outputs. `uv run pytest` gives 11 passed (`tests/test_config.py`) and 58 skipped (stub tests).
+**Status (2026-11-15):** All code from both owners is implemented and merged into `main`. `uv run pytest` gives
+222 passed, 0 skipped, and `ruff` is clean. Not done yet: datasets and `data/manifest.csv`, calibration, the
+experiment sweep, results and the report.
 
 ---
 
@@ -17,11 +18,12 @@ outputs. `uv run pytest` gives 11 passed (`tests/test_config.py`) and 58 skipped
 - [x] Shared contract frozen: `lib/config.py`, `lib/format.py`, `lib/sideinfo.py` (see section 2)
 - [x] Design decisions recorded (section 2 and [README.md](README.md))
 - [x] `data/calibration/`, `data/test/` created; images and `results/` are git-ignored
-- [ ] **Ujjwal reads section 2 and agrees** (or both of you change it together now)
-- [ ] `TODO.md` and `AGENTS.md` are listed in `.gitignore`. Delete those two lines so they are shared through git, or send them another way.
-- [ ] Gopal commits and pushes the scaffolding
-- [ ] Ujjwal clones the repo and runs `uv sync && uv run pytest`. Expected: 11 passed, 58 skipped.
-- [ ] Agree the workflow: one branch per person, small PRs, the other person reviews; `ruff` and `pytest` must pass before merging
+- [x] **Ujjwal reads section 2 and agrees** (or both of you change it together now). Done 2026-11-15; proposed changes are in section 2.1.
+- [x] `TODO.md` and `AGENTS.md` are listed in `.gitignore`. Delete those two lines so they are shared through git, or send them another way.
+- [x] Gopal commits and pushes the scaffolding
+- [x] Ujjwal clones the repo and runs `uv sync && uv run pytest`. Expected: 222 passed (done 2026-11-15: 222 passed).
+- [x] Agree the workflow: two long-lived branches, `ujjwal` and `gopal`. Each person works only on their own branch, and
+      changes reach `main` through PRs that the other person reviews. `ruff` and `pytest` must pass before merging.
 - [ ] Datasets: Gopal collects photos, Ujjwal collects documents and screenshots. Split each into `data/calibration/` and `data/test/`,
       and list every image with its category and split in `data/manifest.csv` (columns: `path,category,split`).
       Share the images outside git.
@@ -58,6 +60,25 @@ Every value below is a field of `CodecConfig` in [lib/config.py](lib/config.py).
 
 Each owner can change function bodies and default values.
 
+### 2.1 Proposed changes (Ujjwal, 2026-11-15; need Gopal's agreement where they touch his files)
+
+Full reasoning and the options considered are in the project status notes (D1–D11). The table in [README.md](README.md)
+records these under "Decided 2026-11-15, not implemented yet".
+
+| # | Topic | Decision | Touches |
+|---|---|---|---|
+| D1 | Side info | Entropy-code it (`VERSION` → 2), keep raw as an ablation, compare both. | `lib/sideinfo.py`, `lib/format.py`, decoder (**Gopal**) |
+| D2 | DC prediction | Predict from the previous block's dequantized DC. Measure first (DC vs AC bits per mode); revert if it doesn't help. | `encoder/entropy.py` (**Gopal**) |
+| D3 | Scale formula | Keep `inverse`. A bounded third formula is an optional ablation if time allows. | — |
+| D4 | Metrics | BD-rate on RGB-PSNR and SSIM, plus Y-PSNR. State that PSNR is biased against masking. | `evaluation/metrics.py` (**Gopal**), `experiments.py` |
+| D5 | Blocking metric | **Gopal decides.** The current one can't be used on text. | `evaluation/metrics.py` (**Gopal**) |
+| D6 | OCR reference | Synthetic documents with known text, plus tesseract on the uncompressed image for real scans. Add `pytesseract` as an optional dependency group. | `evaluation/ocr.py`, new generator script |
+| D7 | CER at matched bitrate | Interpolate CER along the RD curve. | `evaluation/experiments.py` |
+| D8 | Post-filter baseline | Add a fifth arm: `fixed` + deblocking. | `evaluation/experiments.py` |
+| D9 | Filter calibration | Grid search on `data/calibration/` if it fits in about a day, otherwise keep the defaults and disclose it. | `scripts/calibrate.py`, `decoder/filters.py` (**Gopal**) |
+| D10 | `dev_response.txt` items | Yes to a 4:4:4 ablation. No to chroma classes and to padding luma to 16. `dev_response.txt` removed from the repo. | `evaluation/experiments.py` |
+| D11 | Datasets | Per category, about 3 calibration images and 8–10 test images. Photos from Kodak; documents mostly synthetic plus a few scans; mixed from screenshots and figures. Check licences. | `data/manifest.csv` |
+
 ---
 
 ## 3. Who calls whose code
@@ -84,24 +105,24 @@ Until then, mock the other person's functions in your own tests, or test on a si
 ## 4. Ujjwal
 
 ### Encoder: spatial analysis
-- [ ] [encoder/io.py](encoder/io.py): `load_image` (any format → RGB uint8; alpha composited on white, gray → 3 channels, 16-bit → 8-bit), `to_bmp`
-- [ ] [encoder/color.py](encoder/color.py): BT.601 `rgb_to_ycbcr` / `ycbcr_to_rgb` (exact inverses), `lowpass_chroma`, `subsample_420`
-- [ ] [encoder/blocks.py](encoder/blocks.py): `pad_to_multiple` (edge replication), `crop`, `split_blocks`, `merge_blocks`
-- [ ] [encoder/activity.py](encoder/activity.py): Sobel `gradient_magnitude`, `edge_map` (`canny` or `sobel_otsu`), `block_activity`, `block_edge_density`, `compute_block_features`
-- [ ] [encoder/classify.py](encoder/classify.py): `classify_blocks` (rule in section 2)
-- [ ] [encoder/scale.py](encoder/scale.py): `reference_activity`, `activity_scale` (both formulas), `apply_class_constraints`, `scale_to_index` (nearest in log domain)
-- [ ] [lib/sideinfo.py](lib/sideinfo.py): `scale_table`, `index_to_scale`, `pack_side_info`, `unpack_side_info`
+- [x] [encoder/io.py](encoder/io.py): `load_image` (any format → RGB uint8; alpha composited on white, gray → 3 channels, 16-bit → 8-bit), `to_bmp`
+- [x] [encoder/color.py](encoder/color.py): BT.601 `rgb_to_ycbcr` / `ycbcr_to_rgb` (exact inverses), `lowpass_chroma`, `subsample_420`
+- [x] [encoder/blocks.py](encoder/blocks.py): `pad_to_multiple` (edge replication), `crop`, `split_blocks`, `merge_blocks`
+- [x] [encoder/activity.py](encoder/activity.py): Sobel `gradient_magnitude`, `edge_map` (`canny` or `sobel_otsu`), `block_activity`, `block_edge_density`, `compute_block_features`
+- [x] [encoder/classify.py](encoder/classify.py): `classify_blocks` (rule in section 2)
+- [x] [encoder/scale.py](encoder/scale.py): `reference_activity`, `activity_scale` (both formulas), `apply_class_constraints`, `scale_to_index` (nearest in log domain)
+- [x] [lib/sideinfo.py](lib/sideinfo.py): `scale_table`, `index_to_scale`, `pack_side_info`, `unpack_side_info`
 
 ### Encoder: file output and orchestration
-- [ ] [encoder/writer.py](encoder/writer.py): `write_gu` (header, then side info and each plane, each preceded by a u32 length)
-- [ ] [encoder/pipeline.py](encoder/pipeline.py): `encode_image`, `encode_file`. Return byte counts per section.
+- [x] [encoder/writer.py](encoder/writer.py): `write_gu` (header, then side info and each plane, each preceded by a u32 length)
+- [x] [encoder/pipeline.py](encoder/pipeline.py): `encode_image`, `encode_file`. Return byte counts per section.
 
 ### Calibration and evaluation
-- [ ] [scripts/calibrate.py](scripts/calibrate.py): feature histograms and proposed thresholds, using **`data/calibration/` only**; write the result to `results/calibration.json`
-- [ ] [evaluation/ocr.py](evaluation/ocr.py): optional pytesseract (skip cleanly if it isn't installed), `character_error_rate`. Text images need a reference `.txt` file.
-- [ ] [evaluation/experiments.py](evaluation/experiments.py): `load_experiment_config`, `run_single`, `run_sweep`, run manifest (versions, parameters, image list)
-- [ ] [evaluation/plots.py](evaluation/plots.py): RD curves (PSNR and SSIM vs bpp, per category), class-map overlays, crops
-- [ ] [scripts/run_experiments.py](scripts/run_experiments.py) and `configs/experiment.toml`: one command reproduces every result
+- [x] [scripts/calibrate.py](scripts/calibrate.py): feature histograms and proposed thresholds, using **`data/calibration/` only**; write the result to `results/calibration.json`
+- [x] [evaluation/ocr.py](evaluation/ocr.py): optional pytesseract (skip cleanly if it isn't installed), `character_error_rate`. Text images need a reference `.txt` file.
+- [x] [evaluation/experiments.py](evaluation/experiments.py): `load_experiment_config`, `run_single`, `run_sweep`, run manifest (versions, parameters, image list)
+- [x] [evaluation/plots.py](evaluation/plots.py): RD curves (PSNR and SSIM vs bpp, per category), class-map overlays, crops
+- [x] [scripts/run_experiments.py](scripts/run_experiments.py) and `configs/experiment.toml`: one command reproduces every result (implemented; not yet run, since there is no data)
 
 ### Tests
 `tests/test_io.py`, `test_color.py`, `test_blocks.py`, `test_activity.py`, `test_classify.py`,
@@ -111,9 +132,9 @@ Until then, mock the other person's functions in your own tests, or test on a si
 
 ## Gopal
 
-**Status: all Gopal code done (2026-10-19).** `uv run pytest` gives 142 passed, 31 skipped (Ujjwal's stub tests,
-plus 5 end-to-end tests that wait for `encoder.pipeline`). Until Ujjwal's functions are implemented, the decoder is tested
-through the doubles in [tests/fakes.py](tests/fakes.py) (the `fake_ujjwal` fixture). Sanity check on `skimage.data.astronaut()`
+**Status: all Gopal code done (2026-10-19).** With Ujjwal's encoder merged, `uv run pytest` now gives 222 passed,
+0 skipped (checked 2026-11-15). The doubles in [tests/fakes.py](tests/fakes.py) (the `fake_ujjwal` fixture) were written
+so the decoder could be tested before the encoder existed; they now serve as a cross-check. Sanity check on `skimage.data.astronaut()`
 (512×512), FIXED mode: 0.82 bpp at 32.0 dB for quality 50. Pillow's libjpeg gives 0.85 bpp at 32.1 dB at the same quality.
 
 ### Shared infrastructure

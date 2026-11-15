@@ -4,11 +4,11 @@ This is the reference for the CLI, the `.gu` file format, the codec pipeline, co
 For the work split and status, see `TODO.md`. For the project summary and the deviations from the
 proposal, see [README.md](README.md).
 
-> **Status (2026-10-19).** The decoder side is implemented and tested: frequency domain, entropy coding,
-> `.gu` parsing, reconstruction, filters, metrics and CLI. The encoder side is still stubs: colour, blocks,
-> activity, classification, scale, side info, writer and pipeline. Until those are done, the CLI commands
-> `tobmp` and `encode` exit with code 2. `decode` also exits with code 2, because the decoder calls the
-> encoder side's colour, block and side-info functions.
+> **Status (2026-11-15).** Both sides are implemented and tested. The encoder covers colour, blocks, activity,
+> classification, scale, side info, writer and pipeline. The decoder covers the frequency domain, entropy coding,
+> `.gu` parsing, reconstruction, filters, metrics and CLI. Calibration, the experiment sweep and plotting are
+> implemented too. `uv run pytest` gives 222 passed, 0 skipped. All CLI commands work end to end.
+> Not done yet: the datasets, calibrated thresholds (the current values are placeholder defaults) and the results.
 
 ---
 
@@ -388,12 +388,13 @@ uv run pytest tests/test_entropy.py -v
 ```
 
 - Each test file belongs to the same person as the module it tests.
-- **`fake_ujjwal` fixture** ([tests/conftest.py](tests/conftest.py)): replaces the not-yet-written encoder-side functions
-  that the decoder calls with the reference versions in [tests/fakes.py](tests/fakes.py), so the whole decode path can be
-  tested now. `fakes.reference_encode(img, cfg, class_map=None, scale_idx=None)` builds valid `.gu` files with any class
+- **`fake_ujjwal` fixture** ([tests/conftest.py](tests/conftest.py)): swaps the encoder-side functions that the decoder
+  calls for the independent reference versions in [tests/fakes.py](tests/fakes.py). It was written so the decoder could
+  be tested before the encoder existed, and it is now kept as a cross-check against the real encoder.
+  `fakes.reference_encode(img, cfg, class_map=None, scale_idx=None)` builds valid `.gu` files with any class
   and scale map you choose.
-- **`*_real_encoder` tests** in [tests/test_end_to_end.py](tests/test_end_to_end.py) use the real `encoder.pipeline` and
-  skip until it is implemented.
+- **`*_real_encoder` tests** in [tests/test_end_to_end.py](tests/test_end_to_end.py) run the real `encoder.pipeline`
+  through the real decoder. They used to be skipped while the encoder was missing; now all of them run and pass.
 - **What the tests cover:** bit I/O, header round trips and corrupted headers, DCT orthonormality, zig-zag order,
   quantization rules for every mode, class and scale, completeness of the Annex K tables, entropy coding round trips
   (including ZRL, full blocks, extreme values, and truncation at every byte), stream validation, chroma upsampling,
