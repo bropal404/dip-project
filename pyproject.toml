@@ -10,6 +10,11 @@ dependencies = [
     "scipy>=1.18.1",
 ]
 
+[project.optional-dependencies]
+ocr = [
+    "pytesseract>=0.3.13",
+]
+
 [dependency-groups]
 dev = [
     "pytest>=9.1.1",

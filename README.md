@@ -18,6 +18,15 @@ uv run pytest
 uv run ruff check .
 ```
 
+OCR (character error rate on text images) is optional. It needs the `ocr` extra and the tesseract program:
+
+```bash
+sudo apt install tesseract-ocr   # system package
+uv sync --extra ocr              # plain `uv sync` removes pytesseract again
+```
+
+Without them, the `cer` column is left empty and everything else still runs.
+
 ## CLI
 
 ```bash

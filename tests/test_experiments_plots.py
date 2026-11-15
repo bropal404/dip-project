@@ -133,3 +133,114 @@ def test_calibrate_proposes_thresholds(tmp_path):
         calibrate.collect_features(test_dir)
     with pytest.raises(ValueError):
         calibrate.collect_features(folder / "..")  # no images directly inside tmp_path
+
+
+VARIANTS = GOOD + """
+[variants.fixed_deblock]
+mode = "fixed"
+deblocking = true
+[variants.adaptive_444]
+mode = "adaptive_no_filters"
+chroma_subsample = false
+"""
+
+
+def test_load_config_variants(tmp_path):
+    """[variants.*] tables load; filter switches are allowed there, not in [codec]"""
+    cfg = experiments.load_experiment_config(_write(tmp_path, VARIANTS))
+    assert cfg["variants"]["fixed_deblock"] == {"mode": "fixed", "params": {"deblocking": True}}
+    assert cfg["variants"]["adaptive_444"]["params"] == {"chroma_subsample": False}
+    assert experiments.load_experiment_config(_write(tmp_path, GOOD))["variants"] == {}
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        '[variants.fixed]\nmode = "fixed"\n',  # clashes with a mode name
+        '[variants.v]\nmode = "bogus"\n',
+        "[variants.v]\ndeblocking = true\n",  # missing mode
+        '[variants.v]\nmode = "fixed"\nquality = 10\n',
+        '[variants.v]\nmode = "fixed"\nnot_a_field = 1\n',
+        '[variants.v]\nmode = "fixed"\nbilateral_window = 4\n',  # fails CodecConfig.validate
+    ],
+)
+def test_load_config_invalid_variants(tmp_path, extra):
+    """bad variant tables raise ValueError"""
+    with pytest.raises(ValueError):
+        experiments.load_experiment_config(_write(tmp_path, GOOD + extra))
+
+
+def test_load_config_rejects_filters_in_codec(tmp_path):
+    """[codec] still may not set the decode-time filter switches"""
+    with pytest.raises(ValueError):
+        experiments.load_experiment_config(_write(tmp_path, GOOD + "deblocking = true\n"))
+
+
+def test_build_config_filter_override():
+    """filters follow the mode unless params override them"""
+    assert experiments.build_config("fixed", 50, {}).deblocking is False
+    assert experiments.build_config("full_pipeline", 50, {}).bilateral_texture is True
+    cfg = experiments.build_config("fixed", 50, {"deblocking": True, "chroma_subsample": False})
+    assert cfg.deblocking is True and cfg.bilateral_texture is False
+    assert cfg.chroma_subsample is False and cfg.quant_mode.value == "fixed"
+
+
+def test_run_sweep_variants_and_y_psnr(monkeypatch, tmp_path):
+    """variants appear under their own label with their settings; y_psnr is recorded"""
+    img = np.random.default_rng(4).integers(0, 256, (16, 16, 3), dtype=np.uint8)
+    Image.fromarray(img).save(tmp_path / "a.png")
+    manifest = tmp_path / "manifest.csv"
+    manifest.write_text(f"path,category,split\n{tmp_path / 'a.png'},photo,test\n")
+    seen = []
+
+    def fake_encode(rgb, cfg):
+        seen.append((cfg.quant_mode.value, cfg.deblocking, cfg.chroma_subsample))
+        return b"x" * 50, {"total_bytes": 50, "side_info_bytes": 0}
+
+    monkeypatch.setattr(experiments, "encode_image", fake_encode)
+    monkeypatch.setattr(experiments, "decode_gu", lambda data, cfg: (rgb_noisy(img), {}))
+    config = experiments.load_experiment_config(_write(tmp_path, VARIANTS))
+    config["manifest"] = str(manifest)
+    rows = list(csv.DictReader(open(experiments.run_sweep(config, tmp_path / "out"))))
+    labels = [r["config"] for r in rows]
+    assert labels == ["fixed"] * 2 + ["adaptive_no_filters"] * 2 + ["fixed_deblock"] * 2 + [
+        "adaptive_444"
+    ] * 2
+    assert ("fixed", True, True) in seen and ("adaptive_no_filters", False, False) in seen
+    assert all(float(r["y_psnr"]) > 30 for r in rows)  # +3 on every channel -> small luma error
+
+
+def test_reference_text_sources(monkeypatch, tmp_path):
+    """reference: none, a .txt file, or OCR of the original (skipped when OCR is missing)"""
+    txt = tmp_path / "ref.txt"
+    txt.write_text("hello world")
+    assert experiments._reference_text({"path": "a.png", "reference": ""}) is None
+    assert experiments._reference_text({"path": "a.png", "reference": str(txt)}) == "hello world"
+    img = np.zeros((8, 8, 3), np.uint8)
+    Image.fromarray(img).save(tmp_path / "a.png")
+    row = {"path": str(tmp_path / "a.png"), "reference": experiments.ORIGINAL_REFERENCE}
+    monkeypatch.setattr(experiments, "ocr_available", lambda: False)
+    assert experiments._reference_text(row) is None
+    monkeypatch.setattr(experiments, "ocr_available", lambda: True)
+    monkeypatch.setattr(experiments, "ocr_text", lambda rgb: "Lorem ipsum\n")
+    assert experiments._reference_text(row) == "Lorem ipsum\n"
+    monkeypatch.setattr(experiments, "ocr_text", lambda rgb: "  \n")
+    assert experiments._reference_text(row) is None
+
+
+def test_interpolate_at_bpp():
+    """metric is interpolated in log(bpp) per (image, config); out-of-range targets give None"""
+    rows = [
+        {"image": "a", "category": "doc", "config": "fixed", "bpp": "0.5", "cer": "0.4"},
+        {"image": "a", "category": "doc", "config": "fixed", "bpp": "2.0", "cer": "0.0"},
+        {"image": "a", "category": "doc", "config": "fixed", "bpp": "1.0", "cer": ""},
+        {"image": "a", "category": "doc", "config": "adaptive", "bpp": "1.0", "cer": "0.1"},
+    ]
+    out = experiments.interpolate_at_bpp(rows, "cer", [1.0, 4.0])
+    by = {(r["config"], r["target_bpp"]): r["cer"] for r in out}
+    assert by[("fixed", 1.0)] == pytest.approx(0.2)  # halfway between 0.5 and 2.0 in log scale
+    assert by[("fixed", 4.0)] is None
+    assert by[("adaptive", 1.0)] is None  # a single point is not a curve
+    assert out[0]["category"] == "doc"
+    with pytest.raises(ValueError):
+        experiments.interpolate_at_bpp(rows, "cer", [])

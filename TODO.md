@@ -124,9 +124,19 @@ Until then, mock the other person's functions in your own tests, or test on a si
 - [x] [evaluation/plots.py](evaluation/plots.py): RD curves (PSNR and SSIM vs bpp, per category), class-map overlays, crops
 - [x] [scripts/run_experiments.py](scripts/run_experiments.py) and `configs/experiment.toml`: one command reproduces every result (implemented; not yet run, since there is no data)
 
+### Evaluation additions (2026-11-15, from section 2.1)
+- [x] `y_psnr` column (luma PSNR) in `results.csv` (D4); computed in `evaluation/experiments.py`
+- [x] [evaluation/bdrate.py](evaluation/bdrate.py): BD-rate / BD-metric (PCHIP), `bd_summary.*` and `category_summary.*` tables (D4)
+- [x] `[variants.<name>]` in the experiment TOML: `fixed_deblock` (D8), `adaptive_444` + `fixed_444` (D10), `adaptive_literal` (D3)
+- [x] OCR: optional extra `ocr` (`uv sync --extra ocr`), `reference = @original`, CER at matched bpp (`interpolate_at_bpp`, `cer_at_bpp.csv`) (D6, D7)
+- [x] [scripts/make_synthetic_docs.py](scripts/make_synthetic_docs.py): synthetic documents with exact ground-truth text (D6)
+- [x] Install `tesseract-ocr` on the experiment machine (done 2026-11-15: tesseract 5.5.0, `eng`; `uv sync --extra ocr`)
+- [ ] Side-info entropy coding (D1). On hold: needs Gopal's format/decoder files.
+
 ### Tests
 `tests/test_io.py`, `test_color.py`, `test_blocks.py`, `test_activity.py`, `test_classify.py`,
-`test_scale.py`, `test_sideinfo.py`, `test_writer_pipeline.py`, `test_ocr.py`
+`test_scale.py`, `test_sideinfo.py`, `test_writer_pipeline.py`, `test_ocr.py`, `test_bdrate.py`,
+`test_make_synthetic_docs.py`
 
 ---
 
@@ -136,6 +146,33 @@ Until then, mock the other person's functions in your own tests, or test on a si
 0 skipped (checked 2026-11-15). The doubles in [tests/fakes.py](tests/fakes.py) (the `fake_ujjwal` fixture) were written
 so the decoder could be tested before the encoder existed; they now serve as a cross-check. Sanity check on `skimage.data.astronaut()`
 (512×512), FIXED mode: 0.82 bpp at 32.0 dB for quality 50. Pillow's libjpeg gives 0.85 bpp at 32.1 dB at the same quality.
+
+### Waiting for Gopal (added by Ujjwal, 2026-11-16)
+
+Ujjwal's side of section 2.1 is done (see section 4, "Evaluation additions"). These items need you, either because they
+change your files or because they need your agreement. Measurements are from 2026-11-15 and use placeholder thresholds.
+
+- [ ] **Review section 2.1** and agree or push back on D1, D2, D4 and D9. Also note that Ujjwal updated your status line
+      above (it said 142 passed / 31 skipped).
+- [ ] **D1, side-info entropy coding** (biggest expected gain). Raw side info is 6 bits per luma block, which is 6–14 % of
+      the file at q30–q80. Estimated entropy with left-neighbour context: about 3.3 bits per block on a photo and 1.6 on text.
+      Needs a `.gu` v2 layout (`lib/format.py` `VERSION` → 2), a coder in `lib/sideinfo.py` (Ujjwal), the decoder
+      unpacking in `decoder/bitstream.py` / `reconstruction.py` (yours), v1 still decodable, and round-trip tests.
+      Keep the raw layout as an ablation.
+- [ ] **D2, DC prediction** in `encoder/entropy.py`: predict from the previous block's **dequantized** DC
+      (`diff = round((DC − DC_rec_prev)/q_DC)`). Measured: it cuts DC bits by 8–9 % (photo) and 15–20 % (text) in
+      adaptive mode, and fixed mode is unchanged. That's about 1–2 % of the file. It's a format change too, so ship it
+      in v2 together with D1. Revert it if it doesn't help.
+- [ ] **D5, blocking metric** in `evaluation/metrics.py`: your call. The current metric reads about 50 on text whatever the
+      coding, because it counts real glyph edges on block boundaries. Options: a normalized ratio (boundary
+      difference ÷ interior difference), or measuring on the error image (decoded − original).
+- [ ] **D9, filter calibration**: grid search over `deblock_alpha/beta` and the bilateral sigmas on `data/calibration/`
+      only (needs the datasets first). Ujjwal can write the script; the filter parameters are yours.
+- [ ] **Photo dataset** (section 1): about 3 calibration and 8–10 test photos (e.g. the Kodak set, PNG), added to
+      `data/manifest.csv`.
+- [ ] **D12 (new, Ujjwal's file, FYI)**: at about 0.5 bpp the OCR character error rate was 0.12 for adaptive vs 0.025
+      for fixed (2 synthetic pages). Busy text blocks get scale > 1 on their low and mid frequencies. A cap on the
+      EdgeText scale (≤ 1) will be considered after calibration.
 
 ### Shared infrastructure
 - [x] [lib/config.py](lib/config.py): all fields added, `_LOW_MID_MASK` and `side_info_bits_per_block` removed, mode mapping added. `n_scales` ≤ 255 (stored as u8).

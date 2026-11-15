@@ -375,8 +375,13 @@ print(bpp(len(data), h, w), psnr(img, rgb), ssim(img, rgb), blocking_metric(rgb)
 | `blocking_metric(img)` | Mean absolute pixel difference across the 8×8 grid lines. Lower is better. |
 | `side_info_fraction(side, total)` | Fraction of the file taken by side info |
 
-OCR character error rate is in `evaluation/ocr.py`. It is optional (it needs pytesseract) and is reported as a separate,
-task-level metric.
+OCR character error rate is in `evaluation/ocr.py`. It is optional and is reported as a separate, task-level metric.
+It needs the tesseract program (`sudo apt install tesseract-ocr`) and the `ocr` extra (`uv sync --extra ocr`; a plain
+`uv sync` removes pytesseract again). Without them the `cer` column is left empty.
+
+Bjøntegaard metrics are in `evaluation/bdrate.py`: `bd_rate` and `bd_metric` compare two RD curves at matched
+bitrate (PCHIP fit on log10 bpp, at least 4 points per curve), and `write_summary` turns `results.csv` into the
+summary tables listed in section 8.
 
 ---
 
@@ -407,7 +412,19 @@ uv run pytest tests/test_entropy.py -v
 - `data/calibration/`: images for tuning thresholds and filter parameters. **Never tune on `data/test/`.**
 - `data/test/`: evaluation images.
 - `data/manifest.csv`: lists every image with its category (`photo`, `document`, `mixed`) and its split.
-- `results/`: generated output. It is git-ignored; reproduce it with `scripts/run_experiments.py`.
+  Columns: `path,category,split,reference`. `reference` is optional and only matters for OCR: either the path to a
+  ground-truth `.txt` file, or `@original` to use OCR of the uncompressed image as the reference.
+- Synthetic documents with exact ground-truth text:
+  `uv run python -m scripts.make_synthetic_docs data/test/docs --n 10 --manifest data/manifest.csv --split test`
+  (deterministic for a given `--seed`; also writes a `doc_meta.json` with the font and size of each page).
+- Experiments: `uv run python -m scripts.run_experiments configs/experiment.toml --out results/`.
+  `configs/experiment.toml` lists the modes and qualities, the shared `[codec]` settings, and extra arms as
+  `[variants.<name>]` tables (a `mode` plus overrides, which may include the decode-time filters). The variants are
+  `fixed_deblock`, `adaptive_444`, `fixed_444` and `adaptive_literal`.
+- `results/`: generated output, git-ignored. It holds `results.csv` (one row per image × config × quality, including
+  `y_psnr` and `cer`), `manifest.json` (config, image hashes, package versions), `rd_psnr.png`, `rd_ssim.png`,
+  `bd_summary.{csv,md}` (BD-rate vs `fixed` per category), `category_summary.{csv,md}`, `vs_fixed_444/` (the same
+  tables anchored on `fixed_444`), `cer_at_bpp.csv` (CER interpolated to fixed bpp targets), class maps and crops.
 - The images themselves are git-ignored and shared outside the repository.
 - Everything is deterministic: there is no randomness in the codec, and encoding the same image with the same config gives identical bytes.
 

@@ -2,9 +2,15 @@
 """Reproducible sweeps over image x configuration x quality.
 
 Experiment config (TOML or JSON), see configs/experiment.toml:
-    [experiment]  name, manifest, split, qualities, modes
-    [codec]       CodecConfig overrides shared by every run (not quality / mode / filters)
-Manifest CSV columns: path, category, split, reference (optional path to ground-truth text).
+    [experiment]       name, manifest, split, qualities, modes
+    [codec]            CodecConfig overrides shared by every run (not quality / mode / filters)
+    [variants.<name>]  optional extra arms: mode = "<QuantMode value>" plus CodecConfig overrides
+                       applied on top of [codec]. Unlike [codec], a variant may set the decode-time
+                       filter switches (deblocking, bilateral_texture), e.g. fixed + deblocking.
+                       Results use <name> as the config label.
+Manifest CSV columns: path, category, split, reference (optional). reference is either a path to a
+ground-truth .txt file, or ORIGINAL_REFERENCE ("@original") to use OCR of the uncompressed image as
+the reference (measures OCR drift caused by compression).
 """
 
 from __future__ import annotations
@@ -20,7 +26,10 @@ from datetime import datetime, timezone
 from importlib import metadata
 from pathlib import Path
 
+import numpy as np
+
 from decoder.pipeline import decode_gu
+from encoder.color import rgb_to_ycbcr
 from encoder.io import load_image
 from encoder.pipeline import encode_image
 from evaluation.metrics import blocking_metric, bpp, psnr, side_info_fraction, ssim
@@ -29,11 +38,61 @@ from lib.config import CodecConfig, QuantMode
 
 RESULT_COLUMNS = [
     "image", "category", "config", "quality", "total_bytes", "side_info_bytes", "bpp",
-    "side_info_fraction", "psnr", "ssim", "blocking", "cer", "encode_s", "decode_s",
+    "side_info_fraction", "psnr", "y_psnr", "ssim", "blocking", "cer", "encode_s", "decode_s",
 ]  # fmt: skip
 
-_RESERVED_PARAMS = {"quality", "quant_mode", "deblocking", "bilateral_texture"}
+ORIGINAL_REFERENCE = "@original"
+_FILTER_PARAMS = {"deblocking", "bilateral_texture"}
+_RESERVED_PARAMS = {"quality", "quant_mode"} | _FILTER_PARAMS
 _PACKAGES = ["numpy", "scipy", "scikit-image", "pillow", "matplotlib", "pytesseract"]
+
+
+def _check_params(params: dict, where: str, allow_filters: bool = False) -> None:
+    field_names = {f.name for f in dataclasses.fields(CodecConfig)}
+    reserved = _RESERVED_PARAMS - (_FILTER_PARAMS if allow_filters else set())
+    for key in params:
+        if key not in field_names:
+            raise ValueError(f"{where} has unknown CodecConfig field {key!r}")
+        if key in reserved:
+            raise ValueError(f"{where} must not set {key!r}; it is controlled by the sweep")
+
+
+def build_config(mode: str, quality: int, params: dict) -> CodecConfig:
+    """
+    Input:  mode - QuantMode value; quality - 1..100; params - CodecConfig overrides, which may
+            include the filter switches (deblocking, bilateral_texture) for variants.
+    Output: validated CodecConfig. Filters follow mode.post_filters unless params override them.
+    """
+    base = {k: v for k, v in params.items() if k not in _FILTER_PARAMS}
+    filters = {k: v for k, v in params.items() if k in _FILTER_PARAMS}
+    cfg = CodecConfig.for_experiment(QuantMode(mode), quality, **base)
+    if filters:
+        cfg = dataclasses.replace(cfg, **filters)
+        cfg.validate()
+    return cfg
+
+
+def _y_psnr(original: np.ndarray, decoded: np.ndarray) -> float:
+    """PSNR of the BT.601 luma channel only."""
+    return psnr(rgb_to_ycbcr(original)[..., 0], rgb_to_ycbcr(decoded)[..., 0])
+
+
+def _load_variants(raw: object, modes: list[str]) -> dict:
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError("[variants] must be a table of named variants")
+    valid_modes = {m.value for m in QuantMode}
+    variants = {}
+    for name, spec in raw.items():
+        if name in valid_modes or name in modes:
+            raise ValueError(f"variant name {name!r} clashes with a mode name")
+        if not isinstance(spec, dict) or spec.get("mode") not in valid_modes:
+            raise ValueError(f"variant {name!r} needs mode = one of {sorted(valid_modes)}")
+        params = {k: v for k, v in spec.items() if k != "mode"}
+        _check_params(params, f"[variants.{name}]", allow_filters=True)
+        variants[name] = {"mode": spec["mode"], "params": params}
+    return variants
 
 
 def load_experiment_config(path: str | Path) -> dict:
@@ -70,13 +129,14 @@ def load_experiment_config(path: str | Path) -> dict:
     if split not in ("test", "calibration"):
         raise ValueError("split must be 'test' or 'calibration'")
     params = dict(data.get("codec", {}))
-    field_names = {f.name for f in dataclasses.fields(CodecConfig)}
-    for key in params:
-        if key not in field_names:
-            raise ValueError(f"[codec] has unknown CodecConfig field {key!r}")
-        if key in _RESERVED_PARAMS:
-            raise ValueError(f"[codec] must not set {key!r}; it is controlled by the sweep")
+    _check_params(params, "[codec]")
     CodecConfig(**params).validate()
+    variants = _load_variants(data.get("variants"), modes)
+    for name, spec in variants.items():
+        try:
+            build_config(spec["mode"], qualities[0], {**params, **spec["params"]})
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"variant {name!r} is invalid: {exc}") from exc
     return {
         "name": str(exp.get("name", path.stem)),
         "manifest": str(exp["manifest"]),
@@ -84,6 +144,7 @@ def load_experiment_config(path: str | Path) -> dict:
         "qualities": list(qualities),
         "modes": list(modes),
         "params": params,
+        "variants": variants,
     }
 
 
@@ -112,16 +173,17 @@ def run_single(
     """
     Input:  image_path; config_name - "fixed" | "activity_only" | "adaptive_no_filters" |
             "full_pipeline"; quality; params - codec parameters.
-            Build the codec config with CodecConfig.for_experiment(QuantMode(config_name),
-            quality, **params) so filters follow the mode.
-            category / reference_text are optional extras (manifest category; ground-truth
+            The codec config is built with build_config(config_name, quality, params), i.e.
+            CodecConfig.for_experiment so filters follow the mode, unless params set
+            deblocking / bilateral_texture explicitly (variants).
+            category / reference_text are optional extras (manifest category; reference
             text for OCR on text-bearing images).
     Output: one result row: image, category, config, quality, total_bytes, side_info_bytes,
-            bpp, side_info_fraction, psnr, ssim, blocking, cer (or None), encode_s, decode_s.
-            total_bytes covers the whole file (header + side info + payload).
+            bpp, side_info_fraction, psnr, y_psnr, ssim, blocking, cer (or None), encode_s,
+            decode_s. total_bytes covers the whole file (header + side info + payload).
     """
     rgb = load_image(image_path)
-    cfg = CodecConfig.for_experiment(QuantMode(config_name), quality, **params)
+    cfg = build_config(config_name, quality, params)
     t0 = time.perf_counter()
     data, info = encode_image(rgb, cfg)
     t1 = time.perf_counter()
@@ -141,12 +203,67 @@ def run_single(
         "bpp": bpp(info["total_bytes"], height, width),
         "side_info_fraction": side_info_fraction(info["side_info_bytes"], info["total_bytes"]),
         "psnr": psnr(rgb, decoded),
+        "y_psnr": _y_psnr(rgb, decoded),
         "ssim": ssim(rgb, decoded),
         "blocking": blocking_metric(decoded),
         "cer": cer,
         "encode_s": t1 - t0,
         "decode_s": t2 - t1,
     }
+
+
+def _reference_text(row: dict) -> str | None:
+    """Reference text for one manifest row: a .txt file, OCR of the original, or None."""
+    ref = row.get("reference") or ""
+    if not ref:
+        return None
+    if ref == ORIGINAL_REFERENCE:
+        if not ocr_available():
+            return None
+        text = ocr_text(load_image(row["path"])) or ""
+        return text if text.split() else None  # nothing recognized -> no usable reference
+    return Path(ref).read_text()
+
+
+def interpolate_at_bpp(
+    results: list[dict], metric: str, targets: list[float]
+) -> list[dict]:
+    """
+    Input:  results - result rows (dicts with image, category, config, bpp and metric; values
+            may be strings as read from results.csv; empty / None values are skipped).
+            metric - column to interpolate, e.g. "cer"; targets - bpp values.
+    Output: rows {image, category, config, target_bpp, <metric>} with the metric linearly
+            interpolated against log(bpp) along each (image, config) RD curve, so methods can
+            be compared at matched bitrate. <metric> is None when the target lies outside the
+            curve's bpp range or the curve has fewer than 2 usable points.
+    """
+    if not targets or any(t <= 0 for t in targets):
+        raise ValueError("targets must be a non-empty list of positive bpp values")
+    curves: dict[tuple, list[tuple[float, float]]] = {}
+    meta: dict[tuple, str] = {}
+    for r in results:
+        value, rate = r.get(metric), r.get("bpp")
+        if value in (None, "") or rate in (None, ""):
+            continue
+        key = (r["image"], r["config"])
+        curves.setdefault(key, []).append((float(rate), float(value)))
+        meta[key] = r.get("category", "")
+    out = []
+    for (image, config), points in sorted(curves.items()):
+        points.sort()
+        rates = np.log([p[0] for p in points])
+        values = np.array([p[1] for p in points])
+        for target in targets:
+            x = np.log(target)
+            ok = len(points) >= 2 and rates[0] <= x <= rates[-1]
+            out.append({
+                "image": image,
+                "category": meta[(image, config)],
+                "config": config,
+                "target_bpp": target,
+                metric: float(np.interp(x, rates, values)) if ok else None,
+            })  # fmt: skip
+    return out
 
 
 def _sha256(path: Path) -> str:
@@ -176,16 +293,19 @@ def run_sweep(config: dict, out_dir: str | Path) -> Path:
         )
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    arms = [(mode, mode, config["params"]) for mode in config["modes"]]
+    arms += [
+        (name, spec["mode"], {**config["params"], **spec["params"]})
+        for name, spec in config.get("variants", {}).items()
+    ]
     results = []
     for row in rows:
-        reference = Path(row["reference"]).read_text() if row.get("reference") else None
-        for mode in config["modes"]:
+        reference = _reference_text(row)
+        for label, mode, params in arms:
             for quality in config["qualities"]:
-                results.append(
-                    run_single(
-                        row["path"], mode, quality, config["params"], row["category"], reference
-                    )
-                )
+                result = run_single(row["path"], mode, quality, params, row["category"], reference)
+                result["config"] = label
+                results.append(result)
     csv_path = out_dir / "results.csv"
     with open(csv_path, "w", newline="") as fh:
         writer = csv.DictWriter(fh, fieldnames=RESULT_COLUMNS)

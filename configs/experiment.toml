@@ -11,3 +11,21 @@ modes = ["fixed", "activity_only", "adaptive_no_filters", "full_pipeline"]
 [codec]
 # Any CodecConfig field except quality / quant_mode / deblocking / bilateral_texture.
 scale_formula = "inverse"
+
+# Extra arms (TODO.md section 2.1). Each runs over the same images and qualities as the modes above;
+# its settings are applied on top of [codec]. The table name is the config label in results.csv.
+[variants.fixed_deblock]          # D8: is the gain just the deblocking filter?
+mode = "fixed"
+deblocking = true
+
+[variants.adaptive_444]           # D10: does 4:2:0 interact with text protection?
+mode = "adaptive_no_filters"
+chroma_subsample = false
+
+[variants.fixed_444]              # D10: matching 4:4:4 anchor for adaptive_444
+mode = "fixed"
+chroma_subsample = false
+
+[variants.adaptive_literal]       # D3: the proposal's formula as printed
+mode = "adaptive_no_filters"
+scale_formula = "literal"
