@@ -10,6 +10,11 @@ dependencies = [
     "scipy>=1.18.1",
 ]
 
+[project.optional-dependencies]
+raw = [
+    "rawpy>=0.28.0",
+]
+
 [dependency-groups]
 dev = [
     "pytest>=9.1.1",

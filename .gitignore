@@ -10,3 +10,8 @@ data/test/*
 !data/calibration/.gitkeep
 !data/test/.gitkeep
 results/
+*.ARW
+/*.bmp
+/*.gu
+/*.jpeg
+dev_response.txt

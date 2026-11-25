@@ -4,11 +4,7 @@ This is the reference for the CLI, the `.gu` file format, the codec pipeline, co
 For the work split and status, see `TODO.md`. For the project summary and the deviations from the
 proposal, see [README.md](README.md).
 
-> **Status (2026-10-19).** The decoder side is implemented and tested: frequency domain, entropy coding,
-> `.gu` parsing, reconstruction, filters, metrics and CLI. The encoder side is still stubs: colour, blocks,
-> activity, classification, scale, side info, writer and pipeline. Until those are done, the CLI commands
-> `tobmp` and `encode` exit with code 2. `decode` also exits with code 2, because the decoder calls the
-> encoder side's colour, block and side-info functions.
+> **Status (2026-11-02).** Encoder, decoder, CLI and evaluation are all implemented and tested end to end.
 
 ---
 
@@ -23,6 +19,7 @@ uv run python -m scripts.cli tobmp  photo.png photo.bmp
 uv run python -m scripts.cli encode photo.png photo.gu --quality 50 --mode adaptive
 uv run python -m scripts.cli decode photo.gu -o photo_out.bmp
 uv run python -m scripts.cli decode photo.gu --show --deblock --bilateral
+uv run python -m scripts.cli compare photo.bmp photo_out.bmp -o diff.png
 ```
 
 ---
@@ -40,12 +37,17 @@ tobmp SRC DST
 
 | Argument | Meaning |
 |---|---|
-| `SRC` | Any image Pillow can read (PNG, JPEG, TIFF, BMP, ...) |
+| `SRC` | Any image Pillow can read (PNG, JPEG, TIFF, BMP, ...), or a camera RAW file (see below) |
 | `DST` | Output path for a 24-bit RGB `.bmp` file |
 
 Alpha is composited onto white, grayscale is copied into all three channels, and 16-bit images are scaled down to 8 bits.
 You don't need this step before `encode`, which accepts any of these formats directly. It exists so that every experiment
 can start from the same standardized files.
+
+**Camera RAW** (`.dng .cr2 .cr3 .nef .nrw .arw .orf .rw2 .raf .pef .srw`) is demosaiced with
+[rawpy](https://pypi.org/project/rawpy/) using the camera white balance, giving 8-bit sRGB. rawpy is an optional extra:
+install it with `uv sync --extra raw`. Without it, RAW input stops with an error that says so. `encode` reads RAW directly too.
+This path is covered by tests with a faked rawpy only; try it on one of your own RAW files before relying on it.
 
 ### `encode`: image → `.gu`
 
@@ -92,12 +94,30 @@ Prints a line like:
 decoded photo.gu: 512x512, mode ADAPTIVE, quality 50, deblock=True, bilateral=True, 0.09s
 ```
 
+### `compare`: visualize the difference between two images
+
+```
+compare ORIGINAL PROCESSED [-o OUT.bmp|OUT.png] [--show] [--max-diff N]
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `ORIGINAL`, `PROCESSED` | — | Two images of the same size (any readable format, typically BMP) |
+| `-o`, `--output` | — | Write the visualization (`.bmp` or `.png`) |
+| `--show` | off | Display with matplotlib |
+| `--max-diff` | largest difference in the pair | Difference (1–765) that maps to full red. Use a fixed value, e.g. `765`, to put several pairs on one scale. |
+
+For each pixel it computes the Manhattan distance `|ΔR| + |ΔG| + |ΔB|` (0–765). The original is converted to grayscale
+(BT.601 luma) and blended toward pure red in proportion to that difference, so unchanged pixels stay gray and larger
+changes are redder. At least one of `-o` and `--show` is required; differing sizes give an error (exit code 1).
+It also prints the share of changed pixels, mean and max difference, and PSNR. Code: [evaluation/compare.py](evaluation/compare.py).
+
 ### Exit codes
 
 | Code | Meaning |
 |---|---|
 | 0 | Success |
-| 1 | User or data error: missing file, invalid argument, or a malformed or truncated `.gu` file. The message is printed to stderr as `error: ...`. |
+| 1 | User or data error: missing file, invalid argument, an unreadable image or RAW file, differing image sizes in `compare`, or a malformed or truncated `.gu` file. The message is printed to stderr as `error: ...`. |
 | 2 | A pipeline step is not implemented yet, or argparse rejected the arguments |
 
 ### The four experiment configurations
