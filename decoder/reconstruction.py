@@ -12,8 +12,9 @@ from encoder.color import ycbcr_to_rgb
 from encoder.entropy import decode_plane
 from encoder.quantization import build_qmatrices, chroma_qmatrix, dequantize
 from encoder.transform import idct2_blocks
+from lib.bilevel import decode_bilevel, paint
 from lib.config import LEVEL_SHIFT, CodecConfig
-from lib.format import ColorMode, GuQuantMode, block_grid, plane_sizes
+from lib.format import FLAG_BILEVEL, ColorMode, GuQuantMode, block_grid, plane_sizes
 from lib.sideinfo import decode_side_info, unpack_side_info
 
 _SPLINE_ORDER = {"nearest": 0, "bilinear": 1, "bicubic": 3}
@@ -100,6 +101,13 @@ def reconstruct_image(parsed: ParsedGu, cfg: CodecConfig) -> tuple[np.ndarray, n
             else chroma_qmatrix(header.quality)
         )
         planes.append(reconstruct_plane(q, qmats, h, w))
+
+    if header.flags & FLAG_BILEVEL:  # paint bi-level blocks over the decoded luma
+        try:
+            modes, masks, lo, hi = decode_bilevel(parsed.bilevel, nby, nbx)
+        except (EOFError, ValueError) as exc:
+            raise GuFormatError(f"invalid bilevel section: {exc}") from exc
+        planes[0] = paint(planes[0], modes, masks, lo, hi)
 
     if header.color_mode == ColorMode.GRAY:
         return np.repeat(planes[0][..., None], 3, axis=2), class_map

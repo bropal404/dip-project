@@ -75,6 +75,11 @@ class ArithmeticEncoder:
         self._pending = 0
         self._bits: list[int] = []
 
+    @property
+    def bit_count(self) -> int:
+        """Bits produced so far, counting pending carry bits (for bit accounting only)."""
+        return len(self._bits) + self._pending
+
     def _emit(self, bit: int) -> None:
         self._bits.append(bit)
         self._bits.extend([1 - bit] * self._pending)

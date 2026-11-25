@@ -35,6 +35,8 @@ EXTENSION_CONFIGS = ["fixed", "adaptive_no_filters", "full_pipeline", "adaptive_
                      "adaptive_ctx_dir", "adaptive_ctx_dir_filters"]  # fmt: skip
 DIAGNOSTIC_CONFIGS = ["fixed", "fixed_deblock", "literal", "literal_ctx", "adaptive_no_filters",
                       "adaptive_ctx", "full_pipeline"]  # fmt: skip
+BILEVEL_CONFIGS = ["fixed", "fixed_bilevel", "fixed_bilevel_all", "adaptive_ctx",
+                   "adaptive_ctx_bilevel", "libjpeg"]  # fmt: skip
 BD_METRICS = ["y_psnr", "ssim", "ms_ssim", "gmsd", "psnr_edge"]
 MATCHED_METRICS = ["y_psnr", "ssim", "ms_ssim", "gmsd", "psnr_flat", "psnr_edge",
                    "psnr_texture", "blocking_ratio", "ringing", "side_info_fraction",
@@ -115,10 +117,55 @@ def make_tables_and_figures(config: dict, out: Path) -> None:
     plots.plot_overhead(overhead, figures / "side_info_overhead.png",
                         _present(["activity_only", "adaptive_no_filters", "adaptive_ctx",
                                   "adaptive_ctx_dir"], available))  # fmt: skip
+    make_bilevel_tables_and_figures(config, rows, out)
     params = config["params"]
     plots.plot_dct_masks(params.get("edge_cutoff", CodecConfig().edge_cutoff),
                          params.get("direction_band", CodecConfig().direction_band),
                          figures / "dct_directional_masks.png")  # fmt: skip
+
+
+def make_bilevel_tables_and_figures(config: dict, rows: list[dict], out: Path) -> None:
+    """Tables and figures of the bi-level extension (skipped if it was not swept)."""
+    available = {r["config"] for r in rows}
+    if "fixed_bilevel" not in available:
+        return
+    tables, figures = out / "tables", out / "figures"
+    panel = _present(BILEVEL_CONFIGS, available)
+    tested = [c for c in panel if c not in ("fixed", "libjpeg", "adaptive_ctx")]
+    analysis.write_table(
+        analysis.bd_summary(rows, "fixed", tested + ["adaptive_ctx"], BD_METRICS),
+        tables / "bd_bilevel_vs_fixed",
+        "Bi-level extension: per-image BD-rate vs fixed",
+    )
+    if "adaptive_ctx_bilevel" in available:
+        analysis.write_table(
+            analysis.bd_summary(rows, "adaptive_ctx", ["adaptive_ctx_bilevel"], BD_METRICS),
+            tables / "bd_bilevel_vs_adaptive_ctx",
+            "Bi-level mode added to the adaptive pipeline: BD-rate vs adaptive_ctx",
+        )
+    if "fixed_bilevel_all" in available:
+        analysis.write_table(
+            analysis.bd_summary(rows, "fixed_bilevel", ["fixed_bilevel_all"], BD_METRICS),
+            tables / "bd_bilevel_gate",
+            "Class gate ablation: every block may switch vs EdgeText only",
+        )
+    analysis.write_table(analysis.bilevel_usage(rows), tables / "bilevel_usage",
+                         "Share of blocks coded bi-level")  # fmt: skip
+    csv_path = out / "results.csv"
+    for metric in ("y_psnr", "ms_ssim", "gmsd", "psnr_edge", "ringing"):
+        plots.plot_rd_curves(csv_path, metric, figures / f"rd_{metric}_bilevel.png", panel)
+    alloc = analysis.bit_allocation(rows)
+    for target in config["target_bpps"]:
+        tag = f"{target:g}".replace(".", "p")
+        try:
+            plots.plot_region_quality(alloc, target, figures / f"region_quality_bilevel_{tag}.png",
+                                      [c for c in panel if c != "libjpeg"])  # fmt: skip
+        except ValueError:
+            pass
+    legible = analysis.legibility(rows)
+    if legible:
+        originals = analysis.originals_legibility(out / "originals.csv")
+        plots.plot_legibility(legible, originals, figures / "legibility_bilevel.png", panel)
 
 
 def run_stability_and_sensitivity(config: dict, out: Path, qualities: list[int]) -> None:
@@ -153,6 +200,42 @@ def _best_box(ref_classes: np.ndarray, cls: int, shape: tuple[int, int]) -> tupl
             if share > best and (by + k) * 8 <= shape[0] and (bx + k) * 8 <= shape[1]:
                 best, best_box = share, (by * 8, bx * 8, _CROP, _CROP)
     return best_box if best >= 0.5 else None
+
+
+def make_bilevel_qualitative(config: dict, out: Path) -> None:
+    """Bi-level block maps and crops (fixed vs fixed + bi-level) at the QUALITATIVE targets."""
+    names = _present(["fixed", "fixed_bilevel", "adaptive_ctx", "adaptive_ctx_bilevel"],
+                     set(config["configs"]))  # fmt: skip
+    if "fixed_bilevel" not in names:
+        return
+    qual = out / "qualitative"
+    for row in experiments.read_manifest(config["manifest"], config["split"]):
+        category = row["category"] or "all"
+        stem = Path(row["path"]).stem
+        if QUALITATIVE.get(category, ("",))[0] != stem:
+            continue
+        target = QUALITATIVE[category][1]
+        rgb = load_image(row["path"])
+        ref_classes = experiments.reference_class_map(rgb, config["params"])
+        images = {"original": rgb}
+        for name in names:
+            spec = config["configs"][name]
+            cfg = CodecConfig.for_experiment(QuantMode(spec["mode"]), 50, **spec["params"])
+            try:
+                rc = encode_to_target(rgb, cfg, target)
+            except ValueError:
+                continue
+            cfg = CodecConfig.for_experiment(QuantMode(spec["mode"]), rc.quality, **spec["params"])
+            images[f"{plots.config_label(name)}\n{rc.bpp:.3f} bpp, q{rc.quality}"] = decode_gu(
+                rc.data, cfg
+            )[0]
+            if name == "fixed_bilevel":
+                plots.plot_bilevel_map(rgb, rc.info["bilevel_map"],
+                                       qual / f"bilevel_map_{category}_{stem}.png")  # fmt: skip
+        tag = f"{target:g}".replace(".", "p")
+        box = _best_box(ref_classes, BlockClass.EDGE_TEXT, rgb.shape[:2])
+        if box is not None:
+            plots.save_crops(images, box, qual / f"crops_bilevel_{category}_{stem}_{tag}bpp.png")
 
 
 def make_qualitative(config: dict, out: Path, default_target: float) -> None:
@@ -247,6 +330,7 @@ def main(argv: list[str] | None = None) -> int:
         print("stability and sensitivity done", flush=True)
     if not args.skip_qualitative:
         make_qualitative(config, out, args.qualitative_bpp)
+        make_bilevel_qualitative(config, out)
         print("qualitative figures done", flush=True)
     (out / "experiment_config.json").write_text(json.dumps(config, indent=2))
     print(f"results written to {out}")

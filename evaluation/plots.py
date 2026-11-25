@@ -10,6 +10,9 @@ Colour rules (validated with the dataviz palette validator, light mode):
     (proposal configs = slots 1-5, extension configs = slots 4-8) passes the adjacent-pair
     CVD and normal-vision checks. Baselines are neutral: FIXED is dark grey (solid),
     libjpeg is light grey (dashed) - they are references, not series hues.
+  * Bi-level panel (fixed, fixed_bilevel, adaptive_ctx and variants): fixed_bilevel reuses
+    slot 1 because that panel never shows activity_only; the "all classes" ablation and the
+    adaptive + bi-level config are drawn as dashed variants of their parent's hue.
   * Block classes (Flat / EdgeText / Texture) use slots 1-3, which pass all-pairs.
   * Several hues are below 3:1 contrast on the surface, so every figure has a legend and
     distinct marker shapes, and every figure has a matching table in results/tables.
@@ -39,7 +42,9 @@ _SLOTS = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#62
 _CONFIG_ORDER = [
     "fixed", "fixed_deblock", "activity_only", "tm5", "literal", "adaptive_no_filters", "full_pipeline",
     "adaptive_ctx", "adaptive_ctx_dir", "adaptive_ctx_dir_filters", "libjpeg",
+    "fixed_bilevel", "fixed_bilevel_all", "adaptive_ctx_bilevel",
 ]  # fmt: skip
+BILEVEL_CONFIGS = {"fixed_bilevel", "fixed_bilevel_all", "adaptive_ctx_bilevel"}
 _CONFIG_COLORS = {
     "fixed": _INK_2,
     "fixed_deblock": _INK_2,  # variant of fixed: same hue, dotted line
@@ -53,8 +58,14 @@ _CONFIG_COLORS = {
     "adaptive_ctx_dir_filters": _SLOTS[7],
     "literal_ctx": _SLOTS[2],  # variant of literal: same hue, dashed line
     "libjpeg": _MUTED,
+    "fixed_bilevel": _SLOTS[0],
+    "fixed_bilevel_all": _SLOTS[0],  # ablation of fixed_bilevel: same hue, dashed
+    "adaptive_ctx_bilevel": _SLOTS[5],  # variant of adaptive_ctx: same hue, dashed
 }
-_CONFIG_LINESTYLES = {"libjpeg": "--", "literal_ctx": "--", "fixed_deblock": ":"}
+_CONFIG_LINESTYLES = {
+    "libjpeg": "--", "literal_ctx": "--", "fixed_deblock": ":",
+    "fixed_bilevel_all": "--", "adaptive_ctx_bilevel": "--",
+}  # fmt: skip
 _CONFIG_LABELS = {
     "fixed": "fixed (baseline)",
     "activity_only": "activity-only",
@@ -68,6 +79,9 @@ _CONFIG_LABELS = {
     "fixed_deblock": "fixed + deblocking",
     "literal_ctx": "adaptive, literal + context",
     "libjpeg": "libjpeg (external ref.)",
+    "fixed_bilevel": "fixed + bi-level text blocks",
+    "fixed_bilevel_all": "fixed + bi-level, any class",
+    "adaptive_ctx_bilevel": "+ context + bi-level",
 }
 _MARKERS = ["o", "o", "s", "^", "D", "v", "P", "X", "<", ">", "*", "h"]
 _CLASS_COLORS = {
@@ -288,6 +302,28 @@ def config_label(config: str) -> str:
     return _CONFIG_LABELS.get(config, config)
 
 
+def plot_bilevel_map(rgb: np.ndarray, bilevel_map: np.ndarray, out_path: str | Path) -> Path:
+    """Image with the blocks coded in the bi-level mode highlighted (others left clear)."""
+    rgb = np.asarray(rgb)
+    bilevel_map = np.asarray(bilevel_map)
+    _check_cover(rgb, bilevel_map)
+    height, width = rgb.shape[:2]
+    color = _CONFIG_COLORS["fixed_bilevel"]
+    over = _overlay(rgb, bilevel_map, {0: _SURFACE, 1: color})
+    over[..., 3] = np.where(
+        np.repeat(np.repeat(bilevel_map == 0, 8, 0), 8, 1)[:height, :width], 0.0, 0.55
+    )
+    fig = _figure(7, 7 * height / max(width, 1) + 0.4)
+    ax = fig.subplots()
+    ax.imshow(rgb, interpolation="nearest")
+    ax.imshow(over, interpolation="nearest")
+    ax.set_axis_off()
+    share = 100 * float(np.mean(bilevel_map))
+    ax.legend(handles=[Patch(color=color, alpha=0.7, label=f"bi-level block ({share:.0f}%)")],
+              loc="lower right", fontsize=8)  # fmt: skip
+    return _save(fig, out_path)
+
+
 def save_crops(
     images: dict[str, np.ndarray], box: tuple[int, int, int, int], out_path: str | Path
 ) -> Path:
@@ -375,7 +411,9 @@ def plot_dct_masks(edge_cutoff: int, band: int, out_path: str | Path) -> Path:
     return _save(fig, out_path)
 
 
-def plot_bit_allocation(table: list[dict], target_bpp: float, out_path: str | Path) -> Path:
+def plot_bit_allocation(
+    table: list[dict], target_bpp: float, out_path: str | Path, configs: list[str] | None = None
+) -> Path:
     """
     100%-free stacked bars of bpp per reference class (+ side info, chroma) for each config
     at one target bpp, one panel per category (rows from evaluation.analysis.bit_allocation).
@@ -387,7 +425,7 @@ def plot_bit_allocation(table: list[dict], target_bpp: float, out_path: str | Pa
         ("bpp_side", "side info", _SLOTS[3]),
         ("bpp_chroma", "chroma", _MUTED),
     ]
-    rows = [r for r in table if r["target_bpp"] == target_bpp]
+    rows = [r for r in _select(table, configs) if r["target_bpp"] == target_bpp]
     cats = sorted({r["category"] for r in rows})
     if not cats:
         raise ValueError(f"no bit-allocation rows at {target_bpp} bpp")
@@ -414,10 +452,19 @@ def plot_bit_allocation(table: list[dict], target_bpp: float, out_path: str | Pa
     return _save(fig, out_path)
 
 
-def plot_region_quality(table: list[dict], target_bpp: float, out_path: str | Path) -> Path:
+def _select(rows: list[dict], configs: list[str] | None) -> list[dict]:
+    """Rows of the given configs; None = every config except the bi-level panel's."""
+    if configs is None:
+        return [r for r in rows if r["config"] not in BILEVEL_CONFIGS]
+    return [r for r in rows if r["config"] in configs]
+
+
+def plot_region_quality(
+    table: list[dict], target_bpp: float, out_path: str | Path, configs: list[str] | None = None
+) -> Path:
     """Dot plot: Y-PSNR inside Flat / EdgeText / Texture blocks per config at one target."""
     regions = [("psnr_flat", "Flat"), ("psnr_edge", "EdgeText"), ("psnr_texture", "Texture")]
-    rows = [r for r in table if r["target_bpp"] == target_bpp]
+    rows = [r for r in _select(table, configs) if r["target_bpp"] == target_bpp]
     cats = sorted({r["category"] for r in rows})
     if not cats:
         raise ValueError(f"no rows at {target_bpp} bpp")

@@ -10,6 +10,7 @@ field only after both Ujjwal and Gopal agree; tuning a default value is fine.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from enum import Enum, IntEnum
 from typing import Final
@@ -238,6 +239,13 @@ class CodecConfig:
     direction_angle_max: float = 22.5  # degrees from an axis still counted as that axis
     direction_band: int = 1  # [header] DCT rows/cols (0..band) kept unscaled
 
+    # --- Bi-level block mode (format v2, FLAG_BILEVEL) -------------- (Gopal)
+    # A luma block may be coded as two grey levels + a context-coded binary mask instead
+    # of DCT coefficients, when that has lower rate-distortion cost (encoder/bilevel.py).
+    bilevel: bool = False  # [header flag]
+    bilevel_lambda_mult: float = 0.25  # lambda = mult * ln2/6 * median(Q)^2; calibrated
+    bilevel_classes: str = "edge"  # "edge": only EdgeText blocks may switch; "all": ablation
+
     # --- Quantization --------------------------------------------- (Gopal)
     # EdgeText: zig-zag positions < edge_cutoff (anti-diagonals u+v <= 6) are scaled,
     # positions >= edge_cutoff keep the unscaled quality matrix.
@@ -292,6 +300,10 @@ class CodecConfig:
             raise ValueError("bilateral_window must be odd and >= 3")
         if self.side_info_coding not in ("raw", "context", "auto"):
             raise ValueError(f"unknown side_info_coding {self.side_info_coding!r}")
+        if self.bilevel_classes not in ("edge", "all"):
+            raise ValueError(f"unknown bilevel_classes {self.bilevel_classes!r}")
+        if not (self.bilevel_lambda_mult > 0 and math.isfinite(self.bilevel_lambda_mult)):
+            raise ValueError("bilevel_lambda_mult must be finite and positive")
         if not (0.0 <= self.coherence_min <= 1.0):
             raise ValueError("coherence_min must be in [0, 1]")
         if not (0.0 < self.direction_angle_max <= 45.0):

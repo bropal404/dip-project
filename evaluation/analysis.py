@@ -31,7 +31,7 @@ _NUMERIC = {
     "psnr", "y_psnr", "ssim", "ms_ssim", "gmsd", "blocking", "blocking_ratio", "ringing",
     "psnr_flat", "psnr_edge", "psnr_texture", "ssim_flat", "ssim_edge", "ssim_texture",
     "bpp_side", "bpp_luma_flat", "bpp_luma_edge", "bpp_luma_texture", "bpp_chroma",
-    "n_edge_directional", "cer", "wer", "encode_s", "decode_s", "factor", "bd_rate",
+    "n_edge_directional", "bpp_bilevel", "bilevel_fraction", "cer", "wer", "encode_s", "decode_s", "factor", "bd_rate",
 }  # fmt: skip
 _LOWER_IS_BETTER = {"gmsd", "blocking", "blocking_ratio", "ringing", "cer", "wer"}
 _FONT = re.compile(r"text_(?P<bg>[a-z]+)_(?P<size>\d+)px")
@@ -242,6 +242,25 @@ def filter_effect(rows: list[dict], without: str, with_: str) -> list[dict]:
             row[f"{m}_on"] = _mean(p[1] for p in pairs)
         out.append(row)
     return out
+
+
+def bilevel_usage(rows: list[dict]) -> list[dict]:
+    """Share of luma blocks coded bi-level and bpp of the BILEVEL section, target sweep."""
+    groups: dict = defaultdict(list)
+    for r in rows:
+        if r["sweep"] == "target" and (r.get("bilevel_fraction") or 0) > 0:
+            groups[r["category"], r["config"], r["target_bpp"]].append(r)
+    return [
+        {
+            "category": cat,
+            "config": config,
+            "target_bpp": target,
+            "bilevel_fraction": _mean(r["bilevel_fraction"] for r in rs),
+            "bpp_bilevel": _mean(r["bpp_bilevel"] for r in rs),
+            "bpp": _mean(r["bpp"] for r in rs),
+        }
+        for (cat, config, target), rs in sorted(groups.items())
+    ]
 
 
 def overhead_table(rows: list[dict]) -> list[dict]:

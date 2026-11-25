@@ -13,6 +13,8 @@ Thresholds:
     coherence_min              Otsu on structure-tensor coherence of EdgeText blocks
 With --filters, the post-filter parameters are grid-searched on the same images
 (see calibrate_filters): the choice maximizes mean Y-PSNR of the filtered decode.
+With --bilevel, the bi-level mode's lambda multiplier is grid-searched (calibrate_bilevel):
+the choice minimizes the median BD-rate (Y-PSNR) vs FIXED over the calibration images.
 """
 
 from __future__ import annotations
@@ -188,6 +190,60 @@ def calibrate_filters(paths: list[Path], thresholds: dict) -> dict:
     }
 
 
+_BILEVEL_GRID = (0.05, 0.1, 0.25, 0.5, 1.0, 2.0)
+_BD_QUALITIES = tuple(range(10, 100, 10))
+
+
+def _bilevel_scores(job: tuple) -> dict:
+    """BD-rate (Y-PSNR) of FIXED + bi-level vs FIXED, per lambda multiplier, one image."""
+    from decoder.pipeline import decode_gu
+    from encoder.pipeline import encode_image
+    from evaluation.bdrate import bd_rate
+    from evaluation.metrics import y_psnr
+    from lib.config import QuantMode
+
+    path, params = job
+    rgb = load_image(path)
+    pixels = rgb.shape[0] * rgb.shape[1]
+
+    def curve(**extra) -> tuple[list, list]:
+        rates, quality = [], []
+        for q in _BD_QUALITIES:
+            cfg = CodecConfig.for_experiment(QuantMode.FIXED, q, **params, **extra)
+            data, _ = encode_image(rgb, cfg)
+            rates.append(8 * len(data) / pixels)
+            quality.append(y_psnr(rgb, decode_gu(data, cfg)[0]))
+        return rates, quality
+
+    ref = curve()
+    return {
+        str(m): bd_rate(*ref, *curve(bilevel=True, bilevel_lambda_mult=m)) for m in _BILEVEL_GRID
+    }
+
+
+def calibrate_bilevel(paths: list[Path], thresholds: dict) -> dict:
+    """
+    Input:  calibration image paths; thresholds - from propose_thresholds.
+    Output: {"bilevel_lambda_mult", "bd_rate_per_image", "median_bd_rate", "method"}.
+    """
+    from concurrent.futures import ProcessPoolExecutor
+
+    params = {k: thresholds[k] for k in ("flat_activity_max", "edge_text_edge_density_min")}
+    with ProcessPoolExecutor() as pool:
+        per_image = list(pool.map(_bilevel_scores, [(p, params) for p in paths]))
+    median = {
+        k: float(np.median([s[k] for s in per_image if s[k] is not None])) for k in per_image[0]
+    }
+    best = min(median, key=median.get)
+    return {
+        "bilevel_lambda_mult": float(best),
+        "median_bd_rate": median,
+        "bd_rate_per_image": {p.stem: s for p, s in zip(paths, per_image, strict=True)},
+        "method": "grid search, min median BD-rate (Y-PSNR) of FIXED+bilevel vs FIXED, "
+        f"q in {_BD_QUALITIES}",
+    }
+
+
 def _save_histograms(features: dict, thresholds: dict, path: Path) -> None:
     fig = Figure(figsize=(14, 4), constrained_layout=True)
     ax_a, ax_d, ax_c = fig.subplots(1, 3)
@@ -214,6 +270,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("image_dir", nargs="?")
     parser.add_argument("--manifest", help="use split 'calibration' of this manifest")
     parser.add_argument("--filters", action="store_true", help="also grid-search post-filters")
+    parser.add_argument("--bilevel", action="store_true", help="also grid-search bi-level lambda")
     parser.add_argument("--out", default="results/calibration.json")
     args = parser.parse_args(argv)
     if (args.image_dir is None) == (args.manifest is None):
@@ -227,6 +284,12 @@ def main(argv: list[str] | None = None) -> int:
                 p for p in Path(args.image_dir).iterdir() if p.suffix.lower() in _IMAGE_SUFFIXES
             )
         thresholds["filters"] = calibrate_filters(paths, thresholds)
+    if args.bilevel:
+        if paths is None:
+            paths = sorted(
+                p for p in Path(args.image_dir).iterdir() if p.suffix.lower() in _IMAGE_SUFFIXES
+            )
+        thresholds["bilevel"] = calibrate_bilevel(paths, thresholds)
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(thresholds, indent=2))

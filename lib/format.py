@@ -19,7 +19,8 @@ Layout (all multi-byte integers big-endian):
       scale_min     f32
       scale_max     f32
       edge_cutoff   u8   zig-zag index where EdgeText scaling stops (0..64)
-      flags         u8   (v2 only) bit0 FLAG_CONTEXT_SIDE_INFO, bit1 FLAG_DIRECTIONAL
+      flags         u8   (v2 only) bit0 FLAG_CONTEXT_SIDE_INFO, bit1 FLAG_DIRECTIONAL,
+                         bit2 FLAG_BILEVEL
       direction_band u8  (v2 only) DCT rows/cols kept unscaled for directional EdgeText (0..7)
     SIDE INFO
       length        u32  bytes (0 when quant_mode == FIXED)
@@ -27,6 +28,9 @@ Layout (all multi-byte integers big-endian):
     PAYLOAD (one entry per plane: Y, or Y, Cb, Cr)
       length        u32  bytes
       data               Huffman-coded coefficients, see encoder/entropy.py
+    BILEVEL (only when FLAG_BILEVEL is set)
+      length        u32  bytes
+      data               arithmetic-coded block modes, levels and masks, see lib/bilevel.py
 
 Post-processing (deblocking, bilateral) is NOT stored; it is chosen at decode time.
 
@@ -50,7 +54,8 @@ SUPPORTED_VERSIONS: Final[tuple[int, ...]] = (1, 2)
 # Header flag bits (v2).
 FLAG_CONTEXT_SIDE_INFO: Final[int] = 0x01  # side info is arithmetic-coded (lib/sideinfo.py)
 FLAG_DIRECTIONAL: Final[int] = 0x02  # EdgeText blocks carry a direction (encoder/quantization)
-_KNOWN_FLAGS: Final[int] = FLAG_CONTEXT_SIDE_INFO | FLAG_DIRECTIONAL
+FLAG_BILEVEL: Final[int] = 0x04  # some luma blocks use the bi-level mode (lib/bilevel.py)
+_KNOWN_FLAGS: Final[int] = FLAG_CONTEXT_SIDE_INFO | FLAG_DIRECTIONAL | FLAG_BILEVEL
 
 # magic, version, width, height, color_mode, quant_mode, quality, n_scales,
 # scale_min, scale_max, edge_cutoff

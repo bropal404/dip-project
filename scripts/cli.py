@@ -32,7 +32,7 @@ def build_parser() -> argparse.ArgumentParser:
     Output: parser with subcommands:
               tobmp  <src> <dst>
               encode <src> <dst.gu> [--quality Q | --target-bpp B]
-                     --mode {fixed,activity_only,adaptive} [--side-info] [--directional]
+                     --mode {fixed,activity_only,adaptive} [--side-info] [--directional] [--bilevel]
               decode <src.gu> [-o out.bmp] [--show] [--deblock] [--bilateral]
     """
     parser = argparse.ArgumentParser(prog="gu", description="Adaptive DCT codec (.gu files)")
@@ -65,6 +65,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--directional", action="store_true", help="direction-aware EdgeText mask (adaptive)"
     )
     p.add_argument("--scale-formula", choices=["inverse", "literal", "tm5"], default="inverse")
+    p.add_argument(
+        "--bilevel", action="store_true", help="bi-level mode for text blocks (any mode)"
+    )
     p.set_defaults(func=cmd_encode)
 
     p = sub.add_parser("decode", help="decode a .gu file")
@@ -125,6 +128,7 @@ def cmd_encode(args: argparse.Namespace) -> int:
         side_info_coding=args.side_info,
         edge_directional=args.directional,
         scale_formula=args.scale_formula,
+        bilevel=args.bilevel,
     )
     cfg.validate()
     rgb = load_image(args.src)

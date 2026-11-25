@@ -26,6 +26,13 @@ quantization matrix is scaled according to that class.
   - **context-coded side info**: a clear, significant gain over plain adaptive;
   - **direction-aware EdgeText mask**: a small loss;
   - **rate control**: used for every matched-bitrate result.
+- **The diagnosis motivated a fourth extension that does work: bi-level text blocks (§6.8).**
+  - Mechanism: a text block may be coded as two grey levels and a context-coded binary mask instead of DCT
+    coefficients, whenever that has lower rate-distortion cost.
+  - On text, against fixed quantization:
+    - BD-rate **−12.1%** on Y-PSNR and **−24.4%** on SSIM, better on 16 of 16 images (p = 3·10⁻⁵);
+    - at 1 bpp, the OCR character error rate halves (0.35 → 0.18) and the smallest legible font drops from 12 px to 10 px.
+  - On photos, Y-PSNR is unchanged (−0.2%), with a small cost on GMSD (+4%).
 
 ## 2. Related work and novelty
 
@@ -39,7 +46,16 @@ Our contribution is therefore **not** a new coder. It has three parts:
 
 1. A controlled, from-scratch ablation study. Every configuration shares the same transform, entropy coder and
    container, and is evaluated with per-image BD statistics, region-wise metrics and OCR.
-2. Three extensions, each measured as its own ablation.
+2. Four extensions, each measured as its own ablation. The fourth, **bi-level text blocks** (§4.4, §6.8), is the
+   new idea. Our classical analysis now selects *how* a block is represented, not just how finely it is quantized.
+   - It reuses known ingredients:
+     - block truncation coding (Delp & Mitchell 1979), with Lloyd-Max levels (Lloyd 1957);
+     - JBIG-style context modelling of the mask (ITU-T T.82);
+     - a Lagrangian mode decision (Shoham & Gersho 1988).
+   - Its closest relatives are MRC/DjVu, which separate text from pictures as whole *layers*, and the palette mode
+     of HEVC screen-content coding.
+   - What we add, to our knowledge, is the combination inside a JPEG-style 8×8 codec: a per-block bi-level
+     alternative, chosen by rate-distortion cost, with its mask context-coded across neighbouring blocks.
 3. A diagnosis of *why* the adaptive rule fails here, using bit-allocation and "free side-info" oracle measurements.
 
 TM5 is included as the prior-work baseline.
@@ -112,6 +128,22 @@ The calibration gains from the filters were small: +0.04 dB for deblocking and +
    or mixed. Only the matching DCT columns or rows (0..1) of the high band keep the unscaled matrix, and the rest
    are quantized more coarsely. This costs 2 extra side-info bits per EdgeText block.
    See ![DCT masks](figures/dct_directional_masks.png)
+
+4. **Bi-level text blocks** (`bilevel = true`; [encoder/bilevel.py](../encoder/bilevel.py),
+   [lib/bilevel.py](../lib/bilevel.py); `FLAG_BILEVEL`). It addresses the failure found in §6.2: the DCT is a poor
+   basis for step edges. A stroke spreads over all 64 coefficients and rings (Gibbs) when they are quantized.
+   - **Fit.** A 2-level Lloyd-Max quantizer of the block's pixels, i.e. 2-means clustering. The threshold is set
+     halfway between the two levels, and each level is set to the mean of its side; 4 iterations.
+   - **Code.** The mask is coded with the existing arithmetic coder. Each pixel's probability depends on a
+     10-pixel causal template, as in JBIG. Regular strokes cost well under 1 bit per pixel. The two levels use
+     adaptive 8-bit models.
+   - **Decide.** A block switches if `SSE_bl + λ·R_bl < SSE_dct + λ·R_dct`. The rate R_bl comes from a dry run of
+     the same coder. λ = m·(ln 2/6)·median(Q)², the high-rate slope of a uniform quantizer. m = 0.1 was
+     calibrated on the 10 calibration images; it is an interior optimum of {0.05, …, 2}.
+   - **Gate.** Only EdgeText blocks may switch. The `_all` configuration removes the gate as an ablation.
+   - **Decoder.** It paints `hi`/`lo` over the decoded luma. A bi-level block keeps only its DC in the DCT
+     payload, so DC prediction is unchanged.
+   - The mode is independent of the quantization mode: `fixed_bilevel` and `adaptive_ctx_bilevel`.
 
 An interactive Gradio demo (`uv run python -m scripts.demo`) compares fixed and adaptive at a matched bitrate.
 
@@ -318,6 +350,62 @@ representativeness of calibration is a real limitation.
 At 0.5 bpp the adaptive reconstructions of edge regions are visibly blockier than fixed, which is consistent
 with the measured 2.5 dB EdgeText-region loss. More panels are in `results/qualitative/`.
 
+### 6.8 Bi-level text blocks
+
+Per-image BD-rate vs `fixed` (quality sweep; `bd_bilevel_vs_fixed.md`). Median [95% CI], wins out of n, Wilcoxon p:
+
+| Config | Category | Y-PSNR | SSIM | MS-SSIM | GMSD |
+|---|---|---|---|---|---|
+| `fixed_bilevel` | text (16) | **−12.1%** [−14.5, −10.8], 16/16, p=3·10⁻⁵ | **−24.4%** | **−19.7%** | **−19.8%** |
+| `fixed_bilevel` | photo (18) | −0.2% [−0.4, +0.0], 12/18 | +0.2% | +1.2% | +4.0% |
+| `adaptive_ctx_bilevel` vs `adaptive_ctx` | text | **−11.4%**, 16/16 | −22.8% | −18.9% | −16.4% |
+| `adaptive_ctx_bilevel` vs `adaptive_ctx` | photo | −1.0%, 18/18 | +1.0% | +2.8% | +5.7% |
+| `fixed_bilevel_all` (no class gate) | text | **−17.6%** | −38.7% | −37.2% | −32.4% |
+| `fixed_bilevel_all` (no class gate) | photo | −1.4% | −2.5% | +0.4% | +8.7% |
+
+At matched bitrate (text, test split, means; `matched_bitrate.md`):
+
+| Target bpp | Config | Y-PSNR (dB) | Ringing | OCR CER | Smallest legible font, white / textured |
+|---|---|---|---|---|---|
+| 1.0 | fixed | 20.2 | 17.4 | 0.35 | 12 / 12 px |
+| 1.0 | fixed + bi-level | **23.6** | **11.5** | **0.18** | **10 / 10 px** |
+| 1.5 | fixed | 22.9 | 13.1 | 0.21 | 10 / 10 px |
+| 1.5 | fixed + bi-level | **25.4** | **9.6** | **0.14** | **9 / 9 px** |
+| 0.5 | fixed | – | – | – | illegible / illegible |
+| 0.5 | fixed + bi-level | – | – | – | 14 / 14 px |
+
+How the mode is used, mean share of luma blocks coded bi-level (`bilevel_usage.md`):
+
+| Category | 0.5 bpp | 1 bpp | 2 bpp |
+|---|---|---|---|
+| Text | 42% | 40% | 14% |
+| Photos | 3.5% | 1.7% | 0.2% |
+
+The mode disappears on its own at high rates, where the DCT error becomes smaller than the two-level error.
+
+![RD curves, bi-level](figures/rd_y_psnr_bilevel.png)
+![Legibility, bi-level](figures/legibility_bilevel.png)
+![Crops at 1.5 bpp](figures/crops_bilevel_text_synthetic_text_white_10px_1p5bpp.png)
+![Blocks coded bi-level](figures/bilevel_map_text_synthetic_text_white_10px.png)
+
+Findings:
+
+- **The gain is the representation, not the quantizer.** At the same bitrate, the bi-level blocks
+  - remove ringing around strokes (−34% at 1 bpp),
+  - and the DCT bits they free go to the remaining blocks: in the crop example (text_white_10px, 1.5 bpp) the rate controller picks quality 38 instead of 22
+    at 1.5 bpp.
+- **Photos lose nothing on PSNR but a little on gradient metrics.** A two-level block posterizes a soft
+  edge, which GMSD (+4%) and MS-SSIM (+1.2%) notice.
+- **The class gate is too conservative (honest negative result).** Removing the gate and letting the RD test
+  decide for every block is *better* on every text metric and on photo PSNR and SSIM. Its costs:
+  - photo GMSD gets worse (+8.7% vs +4.0%);
+  - encoding takes twice as long (3.2 s vs 1.6 s per photo).
+
+  The EdgeText classifier was calibrated for quantization, not for this mode, and it misses many text blocks.
+  We report the pre-registered EdgeText-gated configuration as the headline and did not switch to the better
+  one after seeing the test results. Tuning the gate is future work and must be done on the calibration split.
+- Encoding takes about 2.2× longer (Python per-pixel context model); decoding cost is negligible.
+
 ## 7. When does adaptivity help?
 
 | Change | Effect, on our data |
@@ -325,12 +413,15 @@ with the measured 2.5 dB EdgeText-region loss. More panels are in `results/quali
 | Activity/class scaling (proposal, inverse) | **Never better** than fixed on any objective metric or on OCR |
 | Printed (literal) formula | About break-even, *if* side info were free |
 | Context coding | Always helps, by roughly halving the overhead |
+| **Bi-level text blocks** (RD-selected) | **−12% BD-rate on text (16/16), CER halved at 1 bpp; photos neutral on PSNR** |
 | Texture-only bilateral filter | Real gain on textured text images, roughly SSIM −7% BD at ≤ 3 bpp; hurts photos above 1 bpp |
 
 ## 8. Failure cases and negative results
 
 - The core hypothesis is rejected on these data and metrics (§6.1–6.2).
 - The directional mask is a net loss (§6.3).
+- The EdgeText gate of the bi-level mode is too conservative: the ungated ablation is better on text (§6.8).
+- The bi-level mode costs a little GMSD and MS-SSIM on photos (§6.8).
 - The post-filters degrade photos above 1 bpp (§6.4).
 - The calibration photos are not representative of the test photos (§6.6).
 - OCR can only measure legibility above the OCR engine's own floor (8 px).
@@ -350,7 +441,7 @@ with the measured 2.5 dB EdgeText-region loss. More panels are in `results/quali
 ```bash
 uv sync --all-extras
 uv run python -m scripts.make_dataset
-uv run python -m scripts.calibrate --manifest data/manifest.csv --filters --out results/calibration.json
+uv run python -m scripts.calibrate --manifest data/manifest.csv --filters --bilevel --out results/calibration.json
 uv run python -m scripts.run_experiments configs/experiment.toml --out results/
 ```
 

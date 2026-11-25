@@ -18,8 +18,12 @@ Format v2 additions:
   * cfg.side_info_coding: "raw" | "context" | "auto" (lib.sideinfo.encode_side_info); the
     header flag FLAG_CONTEXT_SIDE_INFO records which coding was used.
 
+  * Bi-level mode (cfg.bilevel, header FLAG_BILEVEL): after normal quantization, every
+    candidate block is compared with a two-level + mask description by rate-distortion
+    cost (encoder/bilevel.py). Chosen blocks keep only their DC in the luma payload; their
+    levels and masks go to the BILEVEL section (lib/bilevel.py).
 Section sizes in the returned info include their u32 length prefixes, so
-total_bytes == header_bytes + side_info_bytes + payload_bytes.
+total_bytes == header_bytes + side_info_bytes + payload_bytes + bilevel_bytes.
 """
 
 from __future__ import annotations
@@ -29,12 +33,18 @@ from pathlib import Path
 import numpy as np
 
 from encoder.activity import block_orientation, compute_block_features
+from encoder.bilevel import choose_bilevel
 from encoder.blocks import pad_to_multiple, split_blocks
 from encoder.classify import classify_blocks, classify_directions
 from encoder.color import lowpass_chroma, rgb_to_ycbcr, subsample_420
 from encoder.entropy import encode_plane
 from encoder.io import load_image
-from encoder.quantization import build_qmatrices, chroma_qmatrix, quantize
+from encoder.quantization import (
+    build_qmatrices,
+    chroma_qmatrix,
+    quality_scaled_matrix,
+    quantize,
+)
 from encoder.scale import (
     activity_scale,
     apply_class_constraints,
@@ -43,8 +53,15 @@ from encoder.scale import (
 )
 from encoder.transform import dct2_blocks
 from encoder.writer import write_gu
-from lib.config import LEVEL_SHIFT, BlockClass, CodecConfig, QuantMode
-from lib.format import ColorMode, GuHeader, GuQuantMode, pack_header
+from lib.bilevel import encode_bilevel
+from lib.config import (
+    JPEG_LUMINANCE_QMATRIX,
+    LEVEL_SHIFT,
+    BlockClass,
+    CodecConfig,
+    QuantMode,
+)
+from lib.format import FLAG_BILEVEL, ColorMode, GuHeader, GuQuantMode, pack_header
 from lib.sideinfo import encode_side_info, scale_table
 
 _LEN_PREFIX = 4
@@ -87,6 +104,7 @@ def encode_image(rgb: np.ndarray, cfg: CodecConfig) -> tuple[bytes, dict]:
     y_padded = pad_to_multiple(y)
     activity, density = compute_block_features(y_padded, cfg)
     class_map = classify_blocks(activity, density, cfg)
+    analysis_classes = class_map  # kept for the bi-level gate (ACTIVITY_ONLY overwrites)
     table = scale_table(cfg.n_scales, cfg.scale_min, cfg.scale_max)
     scale = activity_scale(
         activity, reference_activity(activity, cfg.activity_eps), cfg.scale_formula
@@ -126,7 +144,7 @@ def encode_image(rgb: np.ndarray, cfg: CodecConfig) -> tuple[bytes, dict]:
         scale_min=cfg.scale_min,
         scale_max=cfg.scale_max,
         edge_cutoff=cfg.edge_cutoff,
-        flags=flags,
+        flags=flags | (FLAG_BILEVEL if cfg.bilevel else 0),
         direction_band=cfg.direction_band,
     )
 
@@ -137,8 +155,40 @@ def encode_image(rgb: np.ndarray, cfg: CodecConfig) -> tuple[bytes, dict]:
         None if fixed else scale_idx,
         direction_map if directional else None,
     )
+    coeffs_y = _plane_to_coeffs(y)
+    q_y = quantize(coeffs_y, qmats_y)
     luma_bits: list[int] = []
-    payloads = [encode_plane(quantize(_plane_to_coeffs(y), qmats_y), True, luma_bits)]
+    luma_payload = encode_plane(q_y, True, luma_bits)
+
+    # --- bi-level mode: replace some blocks by two levels + a mask ---
+    nb = class_map.shape
+    bilevel_map = np.zeros(nb, dtype=np.uint8)
+    bilevel_block_bits = np.zeros(nb)
+    bilevel_section = b""
+    if cfg.bilevel:
+        q_full = np.broadcast_to(qmats_y, coeffs_y.shape)
+        sse_dct = ((coeffs_y - q_y * q_full) ** 2).sum(axis=(2, 3))  # orthonormal DCT
+        choice = choose_bilevel(
+            split_blocks(y_padded),
+            analysis_classes,
+            sse_dct,
+            np.reshape(luma_bits, nb),
+            quality_scaled_matrix(JPEG_LUMINANCE_QMATRIX, cfg.quality),
+            cfg,
+        )
+        bilevel_map = choice["modes"]
+        if bilevel_map.any():  # chosen blocks keep their DC only
+            on = bilevel_map.astype(bool)
+            q_y = q_y.copy()
+            q_y[on, :, :] = np.where(
+                np.arange(64).reshape(8, 8) == 0, q_y[on, :, :], 0
+            )
+            luma_bits = []
+            luma_payload = encode_plane(q_y, True, luma_bits)
+        bilevel_section, bilevel_block_bits = encode_bilevel(
+            bilevel_map, choice["masks"], choice["lo"], choice["hi"]
+        )
+    payloads = [luma_payload]
 
     # --- chroma payloads (fixed matrix, never adapted) ---
     qmat_c = chroma_qmatrix(cfg.quality)
@@ -147,7 +197,7 @@ def encode_image(rgb: np.ndarray, cfg: CodecConfig) -> tuple[bytes, dict]:
             plane = subsample_420(lowpass_chroma(plane, cfg.chroma_kernel, cfg.chroma_sigma))
         payloads.append(encode_plane(quantize(_plane_to_coeffs(plane), qmat_c), is_luma=False))
 
-    data = write_gu(header, side_info, payloads)
+    data = write_gu(header, side_info, payloads, bilevel_section if cfg.bilevel else None)
 
     header_bytes = len(pack_header(header))
     side_bytes = _LEN_PREFIX + len(side_info)
@@ -165,6 +215,9 @@ def encode_image(rgb: np.ndarray, cfg: CodecConfig) -> tuple[bytes, dict]:
         "side_info_bytes": side_bytes,
         "payload_bytes": payload_bytes,
         "luma_payload_bytes": _LEN_PREFIX + len(payloads[0]),
+        "bilevel_map": bilevel_map,
+        "bilevel_block_bits": bilevel_block_bits,
+        "bilevel_bytes": _LEN_PREFIX + len(bilevel_section) if cfg.bilevel else 0,
         "total_bytes": len(data),
     }
     return data, info

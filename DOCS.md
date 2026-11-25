@@ -163,6 +163,8 @@ All multi-byte integers are big-endian.
 | u32 len | Y data   |
 | u32 len | Cb data  |  PAYLOAD     (Y only for GRAY)
 | u32 len | Cr data  |
++--------------------+
+| u32 len | bilevel  |  BILEVEL     (only when FLAG_BILEVEL is set)
 +--------------------+  end of file (no trailing bytes allowed)
 ```
 
@@ -181,7 +183,7 @@ All multi-byte integers are big-endian.
 | 17 | 4 | `scale_min` | f32, > 0 |
 | 21 | 4 | `scale_max` | f32, ≥ `scale_min` |
 | 25 | 1 | `edge_cutoff` | Zig-zag index, 0–64, where EdgeText scaling stops |
-| 26 | 1 | `flags` | v2 only. bit0 `FLAG_CONTEXT_SIDE_INFO`, bit1 `FLAG_DIRECTIONAL`; other bits must be 0 |
+| 26 | 1 | `flags` | v2 only. bit0 `FLAG_CONTEXT_SIDE_INFO`, bit1 `FLAG_DIRECTIONAL`, bit2 `FLAG_BILEVEL`; other bits must be 0 |
 | 27 | 1 | `direction_band` | v2 only. 0–7: DCT rows/columns kept unscaled by directional EdgeText blocks |
 
 A version-1 file (26-byte header) is still decoded, with `flags = 0` and `direction_band = 1`.
@@ -250,6 +252,21 @@ coefficients:
 - **Huffman tables:** the standard JPEG Annex K tables. Luma DC/AC tables code Y; chroma DC/AC tables code Cb and Cr. The tables are not stored in the file.
 - **Range:** DC differences up to ±2047 and AC values up to ±1023. Larger values raise `ValueError` when encoding.
 - **Padding:** the final byte is padded with 1-bits. There is no `0xFF00` byte stuffing, because section lengths are explicit.
+
+### 3.5a Bi-level section (`FLAG_BILEVEL`)
+
+Implemented in [lib/bilevel.py](lib/bilevel.py) and written after the planes. It is a single arithmetic-coded stream
+(same coder as the side info), visiting luma blocks in raster order:
+
+- **mode** (every block): 1 binary symbol. Its context is the number of bi-level neighbours (left, top): 0, 1 or 2.
+- **if mode = 1:**
+  - `lo` and `hi`, two 8-bit levels, each with its own adaptive 256-symbol model.
+  - The **mask**: 64 binary symbols in raster order. Each is coded with a JBIG-style context made of 10 causal neighbours
+    (two pixels to the left, five in the row above, three in the row two above). Pixels not yet coded, outside the image,
+    or in non-bi-level blocks count as 0.
+
+The decoder reconstructs the block as `hi` where the mask is 1 and `lo` elsewhere, replacing the luma decoded from DCT.
+In the luma payload, a bi-level block keeps only its DC coefficient (so DC prediction is unchanged) and an EOB.
 
 ### 3.6 Validation
 
@@ -335,6 +352,23 @@ Chroma always uses the quality-scaled chroma matrix, with no adaptation.
 
 Quantization is `round(coeff / q)` and dequantization is `level × q`.
 
+### 4.4a Bi-level text blocks ([encoder/bilevel.py](encoder/bilevel.py))
+
+Optional (`bilevel = true`). Works with every quantization mode.
+
+1. **Fit:** a 2-level Lloyd-Max quantizer of each block's luma values, which is the same as 2-means clustering.
+   The threshold is set halfway between `lo` and `hi`; `lo` and `hi` are then set to the means of the two groups.
+   This runs for 4 iterations.
+2. **Rate estimate:** the bi-level section is "dry-run" coded, with every candidate block bi-level, using the same
+   context models. It measures ideal code lengths and writes nothing. 6 bits are added for the DC and EOB that
+   remain in the payload.
+3. **Decision:** a block becomes bi-level if `SSE_bl + λ·R_bl < SSE_dct + λ·R_dct`. Here SSE_dct and R_dct are the
+   block's squared error and Huffman bits under normal coding, and `λ = bilevel_lambda_mult · (ln 2 / 6) · median(Q)²`.
+   This comes from the high-rate slope of a uniform quantizer (`D = Q²/12`, `dD/dR = −2 ln2 · D`).
+4. **Gate:** only **EdgeText** blocks may switch (`bilevel_classes = "edge"`). Setting `"all"` is the ablation.
+
+The deblocking filter is not told about bi-level blocks. The bi-level configurations are evaluated without post-filters.
+
 ### 4.5 Post-processing ([decoder/filters.py](decoder/filters.py))
 
 **Deblocking.** Each 8×8 boundary has pixels `p1 p0 | q0 q1` on either side. A boundary is filtered only when all
@@ -383,6 +417,9 @@ any field.
 | `scale_formula` | `"inverse"` | encoder | `"inverse"`, `"literal"` or `"tm5"` (see 4.3) |
 | `side_info_coding` | `"raw"` | encoder | `"raw"`, `"context"` or `"auto"`; the choice is recorded in the header flags |
 | `edge_directional` | `False` | encoder | Direction-aware EdgeText mask (ADAPTIVE only; sets `FLAG_DIRECTIONAL`) |
+| `bilevel` | `False` | encoder | Bi-level mode for text blocks (sets `FLAG_BILEVEL`, see 4.4a) |
+| `bilevel_lambda_mult` | `0.25` | encoder | Multiplier of the Lagrangian λ. Calibrated: see `configs/experiment.toml` |
+| `bilevel_classes` | `"edge"` | encoder | `"edge"`: only EdgeText blocks may switch; `"all"`: ablation |
 | `coherence_min` | `0.5` | encoder | Coherence below this → MIXED direction. Calibrated: **0.5346** |
 | `direction_angle_max` | `22.5` | encoder | Degrees from an axis still counted as that axis |
 | `direction_band` | `1` | both | DCT rows/columns kept unscaled by directional EdgeText blocks **[header]** |
@@ -496,7 +533,7 @@ uv run pytest tests/test_entropy.py -v
 ```bash
 uv sync --all-extras                                    # + pytesseract, gradio, rawpy
 uv run python -m scripts.make_dataset                   # Kodak (SHA-256 checked) + synthetic text
-uv run python -m scripts.calibrate --manifest data/manifest.csv --filters --out results/calibration.json
+uv run python -m scripts.calibrate --manifest data/manifest.csv --filters --bilevel --out results/calibration.json
 # copy the calibrated values into [codec] of configs/experiment.toml (already done for the reported run)
 uv run python -m scripts.run_experiments configs/experiment.toml --out results/
 uv run python -m scripts.demo                           # interactive demo (needs the demo extra)

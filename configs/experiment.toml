@@ -29,6 +29,9 @@ configs = [
     "adaptive_ctx_dir_filters",
     "fixed_deblock",
     "literal_ctx",
+    "fixed_bilevel",
+    "fixed_bilevel_all",
+    "adaptive_ctx_bilevel",
     "libjpeg",
 ]
 
@@ -42,6 +45,7 @@ deblock_alpha = 40.0
 deblock_beta = 6.0
 bilateral_sigma_range = 30.0
 scale_formula = "inverse"
+bilevel_lambda_mult = 0.1         # bi-level configs only; calibrated (median BD-rate)
 
 # --- proposal baselines and ablations ------------------------------------------------
 [configs.fixed]
@@ -88,6 +92,21 @@ deblocking = true
 mode = "adaptive_no_filters"
 scale_formula = "literal"
 side_info_coding = "auto"
+
+# --- extension 5: bi-level text blocks (two grey levels + context-coded mask) ----------
+[configs.fixed_bilevel]            # headline: fixed quantization + bi-level EdgeText blocks
+mode = "fixed"
+bilevel = true
+
+[configs.fixed_bilevel_all]        # ablation: every block may switch (is the class gate useful?)
+mode = "fixed"
+bilevel = true
+bilevel_classes = "all"
+
+[configs.adaptive_ctx_bilevel]     # the proposal's adaptive pipeline + bi-level blocks
+mode = "adaptive_no_filters"
+side_info_coding = "auto"
+bilevel = true
 
 # --- external reference (not a baseline for claims) -------------------------------------
 [configs.libjpeg]

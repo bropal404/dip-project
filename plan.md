@@ -271,3 +271,117 @@ All phases are implemented on `extensions-gopal`. Deviations from the plan above
 | Phase 2/7: targets 0.25–1.5 bpp | 0.25–3.0 bpp | Text images need > 1.5 bpp before they become readable; unreachable targets are skipped per image. |
 | Phase 7: calibrate filter parameters | Grid search on calibration images, maximizing mean Y-PSNR (`scripts/calibrate.py --filters`) | The first grid put both optima on its edge, so the grid was widened (still calibration-only). |
 | Plots | Colours fixed per configuration and validated for colour-vision deficiency (adjacent pairs) | So the same config looks the same in every figure. |
+
+
+## Phase 10: Bi-level EdgeText mode (implemented 2026-11-25)
+
+### Idea
+- The proposal's answer to text blocks is "protect the high-frequency DCT coefficients".
+  That is expensive: a sharp stroke spreads energy over all 64 coefficients and still rings.
+- Instead, an EdgeText block may switch to a **bi-level mode**:
+  - a binary mask (threshold at the midpoint of the block's min and max);
+  - two 8-bit grey levels (the mean of each side);
+  - the mask is coded with the existing adaptive arithmetic coder (lib/arith.py), using a
+    10-pixel causal template, as in JBIG.
+- The encoder decides per EdgeText block by Lagrangian cost:
+  `bilevel if SSE_bl + lambda * R_bl < SSE_dct + lambda * R_dct`.
+  - Flat and Texture blocks never switch, so photos are essentially unaffected.
+- The classical classifier now gates which blocks may switch to a different coding mode,
+  which is a new role for it. The proposal only used it to pick quantization scales.
+
+### Related work (cite honestly; do not claim the idea is new in the literature)
+- Block truncation coding (Delp & Mitchell 1979).
+- JBIG / JBIG2 context modelling of bi-level images.
+- Mixed raster content / DjVu (layer separation).
+- HEVC screen-content palette mode (2014-16).
+
+The contribution is the combination in a JPEG-style 8x8 codec: a per-block bi-level mode,
+gated by classical activity/edge classes, selected by RD cost, and with the mask
+context-coded across neighbouring bi-level blocks.
+
+### Feasibility estimate (calibration images only; quality 10-90; luma ideal code lengths; lambda multiplier 0.25)
+
+| Image | BD-rate vs fixed (luma) | Share of EdgeText blocks that chose bi-level at q50 |
+|---|---|---|
+| text_textured_08px | -16.4% | 88% |
+| text_textured_12px | -14.0% | 62% |
+| text_white_08px | -12.0% | 60% |
+| text_white_12px | -10.4% | 25% |
+| kodim05 (photo) | +0.8% (per-block flag cost) | 15% |
+
+The photo cost is removed by coding the mode flag with the arithmetic coder, plus an image-level
+"no bi-level blocks" header bit.
+
+### Implementation notes (deviations from the plan above)
+- The mode flag is coded for **every** block (context = bi-level left/top neighbours), not only for EdgeText blocks,
+  so that the decoder does not need the class map. This makes the mode usable with FIXED streams.
+  On photos, the flags of all-DCT images cost a few bytes.
+- The levels use plain adaptive 256-symbol models, with no prediction.
+- Threshold rule: a 2-level Lloyd-Max quantizer (4 iterations), not midpoint/Otsu.
+- Calibration (real codec, all 10 calibration images, quality 10-90), median BD-rate vs fixed for each multiplier:
+
+  | Multiplier | 0.05 | **0.1** | 0.25 | 0.5 | 1 | 2 |
+  |---|---|---|---|---|---|---|
+  | Median BD-rate | -0.48 | **-0.72** | 0.00 | +2.49 | +8.4 | +20.2 |
+
+  With 0.1, the calibration images give photos -0.9..+0.1% and text -10.3..-15.1%.
+
+### 10.1 Format (v2 flag, no version bump)
+- `FLAG_BILEVEL = 0x04` in the header.
+- New side-info section after the class/scale data:
+  - the mode flag of each EdgeText block (arithmetic-coded, context = left/top mode);
+  - for each bi-level block: two levels (predicted from the previous bi-level block, residual
+    arithmetic-coded) and the mask pixels (10-pixel template context; pixels outside bi-level
+    blocks count as 0).
+- In the luma DCT payload, bi-level blocks carry the DC only (which keeps DC prediction
+  intact) and an EOB.
+- v1 files and v2 files without the flag decode unchanged.
+
+### 10.2 Code
+- `encoder/bilevel.py`:
+  - `bilevel_fit(blocks) -> mask, lo, hi, sse`;
+  - `choose_bilevel(...)`, the RD decision.
+  - The DCT bits per block come from the existing `luma_block_bits`.
+- `lib/bilevel_coding.py`: encode and decode of the mask, levels and modes with
+  `ArithmeticEncoder`/`ArithmeticDecoder` (shared by the encoder and decoder).
+- `decoder/reconstruction.py`: after the IDCT, overwrite bi-level blocks with `mask ? hi : lo`.
+  Then the deblocking filter skips edges between two bi-level blocks.
+- Config: `bilevel: bool`, `bilevel_lambda_mult`. Works on top of any mode (fixed or adaptive).
+
+### 10.3 Configs (test split only; partial sweep `--only-configs`)
+| Config | Purpose |
+|---|---|
+| `fixed_bilevel` | headline: fixed quantization + bi-level EdgeText mode |
+| `adaptive_ctx_bilevel` | the proposal's adaptive pipeline + bi-level mode |
+| `fixed_bilevel_noclass` | ablation: every block may switch (is the class gate useful, or only a speed-up?) |
+
+### 10.4 Calibration
+- `bilevel_lambda_mult` in {0.1, 0.25, 0.5, 1}, plus the threshold rule (midpoint vs Otsu).
+- Use the 6 photo + 4 text calibration images only.
+
+### 10.5 Evaluation (reuse everything existing)
+- BD-rate (Y-PSNR, MS-SSIM, GMSD) vs `fixed` with bootstrap CI and Wilcoxon test, per
+  category.
+- Legibility: CER and minimum legible font size at matched bpp. Expected to be the strongest
+  result, because there is no ringing around strokes.
+- Region PSNR on EdgeText blocks, ringing metric, and the share of blocks coded bi-level per
+  category.
+- Figure: class map with bi-level blocks highlighted, plus crops at low rate
+  (fixed vs fixed_bilevel vs adaptive).
+- Expected: a large gain on text, about 0% on photos. This is a positive result in exactly
+  the niche the proposal targets (document/text legibility).
+
+### 10.6 Tests
+- Bi-level round trip (mask and levels exact).
+- `bilevel=False` gives byte-identical streams to today.
+- Constant block: mask all 0, lo = hi.
+- The RD decision never picks bi-level when its cost is higher.
+- Truncated or garbled section raises ValueError.
+- The decoder ignores the flag on v1 files.
+
+### Considered and rejected
+- Lagrangian per-block scale choice (Shoham-Gersho): -0..-2% on calibration.
+- RD end-of-block truncation: -3..-7%.
+- Both are textbook techniques, not novel; kept only as notes.
+
+Effort: about 1 day (about 400 lines plus tests, a partial sweep and a report section).

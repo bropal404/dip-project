@@ -83,7 +83,8 @@ RESULT_COLUMNS = [
     "psnr", "y_psnr", "ssim", "ms_ssim", "gmsd", "blocking", "blocking_ratio", "ringing",
     "psnr_flat", "psnr_edge", "psnr_texture", "ssim_flat", "ssim_edge", "ssim_texture",
     "bpp_side", "bpp_luma_flat", "bpp_luma_edge", "bpp_luma_texture", "bpp_chroma",
-    "n_edge_directional", "cer", "wer", "encode_s", "decode_s",
+    "n_edge_directional", "bpp_bilevel", "bilevel_fraction", "cer", "wer",
+    "encode_s", "decode_s",
 ]  # fmt: skip
 
 _RESERVED_PARAMS = {"quality", "quant_mode", "deblocking", "bilateral_texture"}
@@ -272,11 +273,16 @@ def _evaluate_gu(
         "bpp_side": 8 * info["side_info_bytes"] / pixels,
         "bpp_chroma": 8 * (info["payload_bytes"] - info["luma_payload_bytes"]) / pixels,
         "n_edge_directional": int(np.count_nonzero(info["direction_map"])),
+        "bpp_bilevel": 8 * info.get("bilevel_bytes", 0) / pixels,
+        "bilevel_fraction": float(np.mean(info["bilevel_map"])) if "bilevel_map" in info else 0.0,
         "encode_s": encode_s,
         "decode_s": decode_s,
     }
     for cls, suffix in _CLASS_SUFFIX.items():
-        bits = int(block_bits[ref_classes == cls].sum())
+        # luma bits of a class = its DCT bits + its bi-level bits (0 without the mode)
+        bits = float(block_bits[ref_classes == cls].sum())
+        if "bilevel_block_bits" in info:
+            bits += float(info["bilevel_block_bits"][ref_classes == cls].sum())
         row[f"bpp_luma_{suffix}"] = bits / pixels
     # block bits exclude the final padding of the luma payload (< 8 bits)
     assert int(block_bits.sum()) <= luma_bits < int(block_bits.sum()) + 8
