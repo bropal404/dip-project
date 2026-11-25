@@ -15,3 +15,12 @@ results/
 /*.gu
 /*.jpeg
 dev_response.txt
+
+# Local scratch files (camera RAW inputs, ad-hoc encode/decode outputs)
+*.ARW
+/*.bmp
+/*.gu
+/*.jpeg
+dev_response.txt
+data/synthetic/*
+!data/synthetic/.gitkeep

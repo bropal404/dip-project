@@ -160,10 +160,15 @@ def rle_ac(zz: np.ndarray) -> list[tuple[int, int]]:
 # ---------------------------------------------------------------------------
 
 
-def encode_plane(qcoeffs: np.ndarray, is_luma: bool) -> bytes:
+def encode_plane(
+    qcoeffs: np.ndarray, is_luma: bool, block_bits: list[int] | None = None
+) -> bytes:
     """
     Input:  qcoeffs - int (nby, nbx, 8, 8) quantized coefficients of one plane.
             is_luma - selects luma or chroma Huffman tables.
+            block_bits - optional list; if given, the number of coded bits of each block
+                         (raster order) is appended to it. Instrumentation only: the
+                         bitstream is identical either way.
     Output: entropy-coded bytes for this plane (uses lib.bitio.BitWriter).
             Raise ValueError if a coefficient exceeds the JPEG baseline range
             (DC difference category > 11, AC category > 10).
@@ -177,6 +182,7 @@ def encode_plane(qcoeffs: np.ndarray, is_luma: bool) -> bytes:
     w = BitWriter()
     prev_dc = 0
     for zz in zigzag(qcoeffs).reshape(-1, 64):
+        start = w.bit_length
         dc = int(zz[0])
         cat, amp = size_category(dc - prev_dc)
         if cat > MAX_DC_CATEGORY:
@@ -193,6 +199,8 @@ def encode_plane(qcoeffs: np.ndarray, is_luma: bool) -> bytes:
                 raise ValueError(f"AC coefficient {value} out of range")
             w.write(*tables.ac[(run << 4) | cat])
             w.write(amp, cat)
+        if block_bits is not None:
+            block_bits.append(w.bit_length - start)
     return w.to_bytes()
 
 

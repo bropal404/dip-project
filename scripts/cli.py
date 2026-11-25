@@ -4,6 +4,8 @@
 Usage:
     uv run python -m scripts.cli tobmp  photo.png photo.bmp
     uv run python -m scripts.cli encode photo.png photo.gu --quality 50 --mode adaptive
+    uv run python -m scripts.cli encode photo.png photo.gu --target-bpp 0.5 \
+        --side-info auto --directional
     uv run python -m scripts.cli decode photo.gu --show
     uv run python -m scripts.cli decode photo.gu -o photo_out.bmp --deblock --bilateral
     uv run python -m scripts.cli compare photo.bmp photo_out.bmp -o diff.png --show
@@ -29,7 +31,8 @@ def build_parser() -> argparse.ArgumentParser:
     Input:  nothing.
     Output: parser with subcommands:
               tobmp  <src> <dst>
-              encode <src> <dst.gu> --quality --mode {fixed,activity_only,adaptive}
+              encode <src> <dst.gu> [--quality Q | --target-bpp B]
+                     --mode {fixed,activity_only,adaptive} [--side-info] [--directional]
               decode <src.gu> [-o out.bmp] [--show] [--deblock] [--bilateral]
     """
     parser = argparse.ArgumentParser(prog="gu", description="Adaptive DCT codec (.gu files)")
@@ -43,8 +46,25 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("encode", help="encode an image to .gu")
     p.add_argument("src", type=Path)
     p.add_argument("dst", type=Path)
-    p.add_argument("--quality", type=int, default=50, help="IJG quality 1..100 (default 50)")
+    rate = p.add_mutually_exclusive_group()
+    rate.add_argument("--quality", type=int, default=None, help="IJG quality 1..100 (default 50)")
+    rate.add_argument(
+        "--target-bpp",
+        type=float,
+        default=None,
+        help="choose the highest quality whose total size is <= this many bits per pixel",
+    )
     p.add_argument("--mode", choices=sorted(_MODES), default="adaptive")
+    p.add_argument(
+        "--side-info",
+        choices=["raw", "context", "auto"],
+        default="raw",
+        help="side-info coding: fixed-width, arithmetic-coded, or the smaller of both",
+    )
+    p.add_argument(
+        "--directional", action="store_true", help="direction-aware EdgeText mask (adaptive)"
+    )
+    p.add_argument("--scale-formula", choices=["inverse", "literal", "tm5"], default="inverse")
     p.set_defaults(func=cmd_encode)
 
     p = sub.add_parser("decode", help="decode a .gu file")
@@ -90,20 +110,37 @@ def cmd_tobmp(args: argparse.Namespace) -> int:
 def cmd_encode(args: argparse.Namespace) -> int:
     """
     Input:  parsed args (src, dst, quality, mode).
-    Output: exit code; calls encoder.pipeline.encode_file and prints bytes, bpp,
+    Output: exit code; encodes (fixed quality or rate control), writes dst, prints bytes, bpp,
             side-info fraction.
     """
-    from encoder.pipeline import encode_file
+    from encoder.io import load_image
+    from encoder.pipeline import encode_image
+    from encoder.ratecontrol import encode_to_target
     from evaluation.metrics import bpp, side_info_fraction
     from lib.format import unpack_header
 
-    cfg = CodecConfig(quant_mode=_MODES[args.mode], quality=args.quality)
+    cfg = CodecConfig(
+        quant_mode=_MODES[args.mode],
+        quality=50 if args.quality is None else args.quality,
+        side_info_coding=args.side_info,
+        edge_directional=args.directional,
+        scale_formula=args.scale_formula,
+    )
     cfg.validate()
-    info = encode_file(args.src, args.dst, cfg)
-    header, _ = unpack_header(Path(args.dst).read_bytes())
+    rgb = load_image(args.src)
+    if args.target_bpp is not None:
+        result = encode_to_target(rgb, cfg, args.target_bpp)
+        data, info = result.data, result.info
+        print(f"rate control: quality {result.quality} ({result.n_encodes} encodes)")
+    else:
+        data, info = encode_image(rgb, cfg)
+    args.dst.parent.mkdir(parents=True, exist_ok=True)
+    args.dst.write_bytes(data)
+    header, _ = unpack_header(data)
     total = int(info["total_bytes"])
     print(
-        f"{args.src} -> {args.dst}: {header.width}x{header.height}, {total} bytes, "
+        f"{args.src} -> {args.dst}: {header.width}x{header.height}, q{header.quality}, "
+        f"{total} bytes, "
         f"{bpp(total, header.height, header.width):.3f} bpp, side info "
         f"{100 * side_info_fraction(int(info['side_info_bytes']), total):.1f}%"
     )

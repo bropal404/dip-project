@@ -7,6 +7,11 @@ Definitions (all on the padded luma plane, intensities 0..255):
   * activity A(B): mean gradient magnitude over the 64 pixels of block B.
   * edge map: Canny (default) or Sobel magnitude thresholded with Otsu.
   * edge density: fraction of the 64 pixels of block B that are edge pixels.
+  * orientation (directional EdgeText mask): per-block structure tensor
+        J = sum over the block of [[Gx^2, Gx*Gy], [Gx*Gy, Gy^2]]
+    coherence = (l1 - l2) / (l1 + l2) = sqrt((Jxx - Jyy)^2 + 4 Jxy^2) / (Jxx + Jyy), in [0, 1]
+    (0 for a block with no gradient), and the dominant GRADIENT angle
+        theta = 0.5 * atan2(2 Jxy, Jxx - Jyy), degrees in (-90, 90] from the +x axis.
 """
 
 from __future__ import annotations
@@ -79,6 +84,25 @@ def block_edge_density(edges: np.ndarray, block: int = 8) -> np.ndarray:
     Output: float64 array (nby, nbx), fraction of edge pixels per block, in [0, 1].
     """
     return split_blocks(np.asarray(edges, dtype=bool), block).mean(axis=(2, 3))
+
+
+def block_orientation(y: np.ndarray, block: int = 8) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Input:  y - padded luma plane (H', W'), H' and W' multiples of block.
+    Output: (coherence (nby, nbx) in [0, 1], gradient angle (nby, nbx) in degrees),
+            from the per-block structure tensor of the Sobel gradients (see module doc).
+    """
+    y = _check_plane(y)
+    gx = ndimage.sobel(y, axis=1, mode="nearest")
+    gy = ndimage.sobel(y, axis=0, mode="nearest")
+    jxx = split_blocks(gx * gx, block).sum(axis=(2, 3))
+    jyy = split_blocks(gy * gy, block).sum(axis=(2, 3))
+    jxy = split_blocks(gx * gy, block).sum(axis=(2, 3))
+    trace = jxx + jyy
+    spread = np.hypot(jxx - jyy, 2.0 * jxy)
+    coherence = np.divide(spread, trace, out=np.zeros_like(trace), where=trace > 1e-9)
+    angle = np.degrees(0.5 * np.arctan2(2.0 * jxy, jxx - jyy))
+    return np.clip(coherence, 0.0, 1.0), angle
 
 
 def compute_block_features(y: np.ndarray, cfg: CodecConfig) -> tuple[np.ndarray, np.ndarray]:

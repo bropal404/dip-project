@@ -5,6 +5,14 @@ The encoder and decoder both build matrices ONLY through build_qmatrices(), from
 header + (class_map, scale_idx), so they cannot drift apart. Every matrix entry is
 rounded to a positive integer, so float noise in the scale table cannot desynchronize
 encoder and decoder.
+
+Directional EdgeText (format v2, header FLAG_DIRECTIONAL): each EdgeText block also has an
+EdgeDirection. Low/mid frequencies are scaled exactly as before. Of the high frequencies,
+only those matching the edge direction keep the unscaled quality matrix:
+    HORIZONTAL edges (intensity varies along y) -> DCT columns 0..band (vertical frequencies)
+    VERTICAL edges   (intensity varies along x) -> DCT rows    0..band (horizontal frequencies)
+    MIXED                                       -> all high frequencies (non-directional rule)
+Every other high-frequency coefficient gets the block scale, which is where bits are saved.
 """
 
 from __future__ import annotations
@@ -19,8 +27,9 @@ from lib.config import (
     JPEG_LUMINANCE_QMATRIX,
     ZIG_ZAG_ORDER,
     BlockClass,
+    EdgeDirection,
 )
-from lib.format import GuHeader, GuQuantMode, block_grid
+from lib.format import FLAG_DIRECTIONAL, GuHeader, GuQuantMode, block_grid
 from lib.sideinfo import scale_table
 
 
@@ -52,23 +61,49 @@ def low_mid_mask(edge_cutoff: int) -> np.ndarray:
     return mask
 
 
+def directional_mask(direction: int, band: int) -> np.ndarray:
+    """
+    Input:  direction - EdgeDirection code; band - 0..7.
+    Output: bool 8x8 mask (natural layout), True on the coefficients a block with this
+            direction protects: HORIZONTAL -> columns 0..band, VERTICAL -> rows 0..band,
+            MIXED -> every coefficient (the caller intersects with the high-frequency set).
+    """
+    direction = EdgeDirection(int(direction))
+    if not (0 <= band <= 7):
+        raise ValueError(f"band must be in [0, 7], got {band}")
+    mask = np.zeros((BLOCK_SIZE, BLOCK_SIZE), dtype=bool)
+    if direction == EdgeDirection.HORIZONTAL:
+        mask[:, : band + 1] = True
+    elif direction == EdgeDirection.VERTICAL:
+        mask[: band + 1, :] = True
+    else:
+        mask[:] = True
+    return mask
+
+
 def _finalize(q: np.ndarray) -> np.ndarray:
     return np.maximum(np.round(q), 1.0)
 
 
 def block_qmatrix(
-    qbase: np.ndarray, block_class: int, scale: float, header: GuHeader
+    qbase: np.ndarray,
+    block_class: int,
+    scale: float,
+    header: GuHeader,
+    direction: int = EdgeDirection.MIXED,
 ) -> np.ndarray:
     """
     Input:  qbase       - quality-scaled 8x8 luma matrix.
             block_class - 0 Flat, 1 EdgeText, 2 Texture.
             scale       - per-block scale from the side info.
-            header      - gives quant_mode and edge_cutoff.
+            header      - gives quant_mode, edge_cutoff and direction_band.
+            direction   - EdgeDirection of an EdgeText block (MIXED = non-directional).
     Output: float64 8x8 matrix, integer entries >= 1:
               FIXED          -> qbase
               ACTIVITY_ONLY  -> qbase * scale (all frequencies, class ignored)
               ADAPTIVE       -> Flat/Texture: qbase * scale;
-                                EdgeText: qbase * scale on low/mid, qbase on high freqs.
+                                EdgeText: qbase * scale on low/mid; on high freqs, qbase
+                                where directional_mask(direction) is True, else qbase * scale.
     """
     qbase = np.asarray(qbase, dtype=np.float64)
     if qbase.shape != (BLOCK_SIZE, BLOCK_SIZE):
@@ -82,17 +117,24 @@ def block_qmatrix(
         return _finalize(qbase)
     if mode == GuQuantMode.ACTIVITY_ONLY or block_class != BlockClass.EDGE_TEXT:
         return _finalize(qbase * scale)
-    mask = low_mid_mask(header.edge_cutoff)
-    return _finalize(np.where(mask, qbase * scale, qbase))
+    protected = ~low_mid_mask(header.edge_cutoff) & directional_mask(
+        direction, header.direction_band
+    )
+    return _finalize(np.where(protected, qbase, qbase * scale))
 
 
 def build_qmatrices(
-    header: GuHeader, class_map: np.ndarray | None, scale_idx: np.ndarray | None
+    header: GuHeader,
+    class_map: np.ndarray | None,
+    scale_idx: np.ndarray | None,
+    direction_map: np.ndarray | None = None,
 ) -> np.ndarray:
     """
     Input:  header    - GuHeader.
             class_map - uint8 (nby, nbx) or None when quant_mode == FIXED.
             scale_idx - uint8 (nby, nbx) or None when quant_mode == FIXED.
+            direction_map - uint8 (nby, nbx) EdgeDirection codes; required iff the header
+                        has FLAG_DIRECTIONAL (ignored for non-EdgeText blocks).
     Output: float64 (nby, nbx, 8, 8) per-block luma quantization matrices, where
             (nby, nbx) = lib.format.block_grid(header.height, header.width).
             For FIXED this is a read-only broadcast view of a single matrix.
@@ -115,12 +157,29 @@ def build_qmatrices(
     if scale_idx.size and (scale_idx.min() < 0 or scale_idx.max() >= header.n_scales):
         raise ValueError("scale_idx out of range for n_scales")
 
+    directional = bool(header.flags & FLAG_DIRECTIONAL)
+    if directional:
+        if direction_map is None:
+            raise ValueError("direction_map is required when the header is directional")
+        direction_map = np.asarray(direction_map)
+        if direction_map.shape != grid:
+            raise ValueError(f"direction_map {direction_map.shape} must match grid {grid}")
+        if direction_map.size and (
+            direction_map.min() < 0 or direction_map.max() > max(EdgeDirection)
+        ):
+            raise ValueError("direction_map contains invalid direction codes")
+        directions = direction_map.astype(np.intp)
+    else:
+        directions = np.zeros(grid, dtype=np.intp)
     table = scale_table(header.n_scales, header.scale_min, header.scale_max)
-    lut = np.empty((len(BlockClass), header.n_scales, BLOCK_SIZE, BLOCK_SIZE))
+    lut = np.empty(
+        (len(BlockClass), len(EdgeDirection), header.n_scales, BLOCK_SIZE, BLOCK_SIZE)
+    )
     for cls in BlockClass:
-        for i, s in enumerate(table):
-            lut[cls, i] = block_qmatrix(qbase, cls, float(s), header)
-    return lut[class_map.astype(np.intp), scale_idx.astype(np.intp)]
+        for d in EdgeDirection:
+            for i, s in enumerate(table):
+                lut[cls, d, i] = block_qmatrix(qbase, cls, float(s), header, d)
+    return lut[class_map.astype(np.intp), directions, scale_idx.astype(np.intp)]
 
 
 def chroma_qmatrix(quality: int) -> np.ndarray:

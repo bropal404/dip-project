@@ -1,0 +1,47 @@
+{
+  "coherence_min": 0.5346412543211707,
+  "flat_activity_max": 38.86785261545667,
+  "edge_text_edge_density_min": 0.2186279296875,
+  "method": {
+    "coherence_min": "Otsu on coherence, EdgeText blocks",
+    "flat_activity_max": "Otsu on log1p(activity), all blocks",
+    "edge_text_edge_density_min": "Otsu on edge density, blocks with activity > flat max"
+  },
+  "n_blocks": 49152,
+  "n_images": 10,
+  "filters": {
+    "deblock_alpha": 40.0,
+    "deblock_beta": 6.0,
+    "bilateral_sigma_range": 30.0,
+    "scores_mean_y_psnr": {
+      "none": 27.65664891518018,
+      "deblock_10.0_4.0": 27.668660584259698,
+      "deblock_10.0_6.0": 27.669523089067496,
+      "deblock_10.0_8.0": 27.669308878726174,
+      "deblock_10.0_12.0": 27.666734968830447,
+      "deblock_20.0_4.0": 27.680418595633277,
+      "deblock_20.0_6.0": 27.68252411780884,
+      "deblock_20.0_8.0": 27.68196422406598,
+      "deblock_20.0_12.0": 27.676230386568314,
+      "deblock_40.0_4.0": 27.690225154887383,
+      "deblock_40.0_6.0": 27.69251971702257,
+      "deblock_40.0_8.0": 27.68890455368723,
+      "deblock_40.0_12.0": 27.673164293612246,
+      "deblock_60.0_4.0": 27.692069660954196,
+      "deblock_60.0_6.0": 27.692417781720685,
+      "deblock_60.0_8.0": 27.685503202685595,
+      "deblock_60.0_12.0": 27.659836402704126,
+      "deblock_80.0_4.0": 27.690736983818432,
+      "deblock_80.0_6.0": 27.688981784536054,
+      "deblock_80.0_8.0": 27.678775038340596,
+      "deblock_80.0_12.0": 27.643732281406095,
+      "bilateral_10.0": 27.74931743521493,
+      "bilateral_20.0": 27.874998497957552,
+      "bilateral_30.0": 27.93218013047986,
+      "bilateral_45.0": 27.91595485791807,
+      "bilateral_60.0": 27.824930944121682,
+      "bilateral_90.0": 27.503702058986136
+    },
+    "method": "grid search, max mean Y-PSNR on calibration images, q in (20, 40, 60)"
+  }
+}

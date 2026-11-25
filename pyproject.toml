@@ -14,6 +14,12 @@ dependencies = [
 raw = [
     "rawpy>=0.28.0",
 ]
+ocr = [
+    "pytesseract>=0.3.13",
+]
+demo = [
+    "gradio>=6.32.0",
+]
 
 [dependency-groups]
 dev = [

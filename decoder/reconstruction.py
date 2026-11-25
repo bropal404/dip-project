@@ -14,7 +14,7 @@ from encoder.quantization import build_qmatrices, chroma_qmatrix, dequantize
 from encoder.transform import idct2_blocks
 from lib.config import LEVEL_SHIFT, CodecConfig
 from lib.format import ColorMode, GuQuantMode, block_grid, plane_sizes
-from lib.sideinfo import unpack_side_info
+from lib.sideinfo import decode_side_info, unpack_side_info
 
 _SPLINE_ORDER = {"nearest": 0, "bilinear": 1, "bicubic": 3}
 
@@ -73,10 +73,17 @@ def reconstruct_image(parsed: ParsedGu, cfg: CodecConfig) -> tuple[np.ndarray, n
     sizes = plane_sizes(header)
     nby, nbx = block_grid(*sizes[0])
 
-    class_map = scale_idx = None
+    class_map = scale_idx = direction_map = None
     if header.quant_mode != GuQuantMode.FIXED:
         try:
-            class_map, scale_idx = unpack_side_info(parsed.side_info, nby, nbx, header.n_scales)
+            if header.flags:
+                class_map, scale_idx, direction_map = decode_side_info(
+                    parsed.side_info, nby, nbx, header.n_scales, header.flags
+                )
+            else:  # v1 layout
+                class_map, scale_idx = unpack_side_info(
+                    parsed.side_info, nby, nbx, header.n_scales
+                )
         except (EOFError, ValueError) as exc:
             raise GuFormatError(f"invalid side info: {exc}") from exc
 
@@ -88,7 +95,7 @@ def reconstruct_image(parsed: ParsedGu, cfg: CodecConfig) -> tuple[np.ndarray, n
         except (EOFError, ValueError) as exc:
             raise GuFormatError(f"invalid payload for plane {i}: {exc}") from exc
         qmats = (
-            build_qmatrices(header, class_map, scale_idx)
+            build_qmatrices(header, class_map, scale_idx, direction_map)
             if luma
             else chroma_qmatrix(header.quality)
         )

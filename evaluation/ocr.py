@@ -26,9 +26,12 @@ def ocr_available() -> bool:
     return True
 
 
-def ocr_text(rgb: np.ndarray) -> str | None:
+def ocr_text(rgb: np.ndarray, upscale: int = 1, psm: int = 6) -> str | None:
     """
     Input:  rgb - uint8 (H, W, 3).
+            upscale - integer factor for bicubic upsampling before OCR (Tesseract is tuned
+                      for ~30 px capitals; small fonts need upsampling). Same for all methods.
+            psm - Tesseract page segmentation mode (6 = one uniform block of text).
     Output: recognized text, or None if OCR is unavailable.
     """
     if not ocr_available():
@@ -39,24 +42,39 @@ def ocr_text(rgb: np.ndarray) -> str | None:
     rgb = np.asarray(rgb)
     if rgb.dtype != np.uint8 or rgb.ndim != 3 or rgb.shape[2] != 3:
         raise ValueError(f"expected uint8 (H, W, 3), got {rgb.dtype} {rgb.shape}")
-    return pytesseract.image_to_string(Image.fromarray(rgb))
+    if upscale < 1:
+        raise ValueError(f"upscale must be >= 1, got {upscale}")
+    image = Image.fromarray(rgb)
+    if upscale > 1:
+        image = image.resize((rgb.shape[1] * upscale, rgb.shape[0] * upscale), Image.BICUBIC)
+    return pytesseract.image_to_string(image, config=f"--psm {psm}")
 
 
 def _normalize(text: str) -> str:
     return " ".join(text.split())
 
 
-def _edit_distance(a: str, b: str) -> int:
-    """Levenshtein distance with a two-row table."""
+def _edit_distance(a: str | list[int], b: str | list[int]) -> int:
+    """Levenshtein distance, one numpy-vectorized DP row per character of a.
+
+    Row update: tmp[j] = min(prev[j] + 1, prev[j-1] + (a_i != b_j)), then the insertion
+    chain cur[j] = min_k<=j (tmp[k] + j - k) is a running minimum of tmp[k] - k.
+    """
     if len(a) < len(b):
         a, b = b, a
-    previous = list(range(len(b) + 1))
-    for i, ca in enumerate(a, start=1):
-        current = [i]
-        for j, cb in enumerate(b, start=1):
-            current.append(min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (ca != cb)))
-        previous = current
-    return previous[-1]
+    if not b:
+        return len(a)
+    a_codes = [ord(c) for c in a] if isinstance(a, str) else list(a)
+    b_codes = np.array([ord(c) for c in b] if isinstance(b, str) else list(b), dtype=np.int64)
+    offsets = np.arange(len(b) + 1)
+    previous = offsets.copy()
+    for i, ca in enumerate(a_codes, start=1):
+        cost = (b_codes != ca).astype(np.int64)
+        tmp = np.empty(len(b) + 1, dtype=np.int64)
+        tmp[0] = i
+        tmp[1:] = np.minimum(previous[1:] + 1, previous[:-1] + cost)
+        previous = np.minimum.accumulate(tmp - offsets) + offsets
+    return int(previous[-1])
 
 
 def character_error_rate(reference: str, hypothesis: str) -> float:
@@ -69,3 +87,18 @@ def character_error_rate(reference: str, hypothesis: str) -> float:
     if not ref:
         raise ValueError("reference text is empty")
     return _edit_distance(ref, _normalize(hypothesis)) / len(ref)
+
+
+def word_error_rate(reference: str, hypothesis: str) -> float:
+    """
+    Input:  reference, hypothesis - texts (split on whitespace).
+    Output: word-level Levenshtein distance / number of reference words, >= 0.
+            Raise ValueError if the reference has no words.
+    """
+    ref, hyp = reference.split(), hypothesis.split()
+    if not ref:
+        raise ValueError("reference text is empty")
+    vocab: dict[str, int] = {}
+    ref_ids = [vocab.setdefault(w, len(vocab)) for w in ref]
+    hyp_ids = [vocab.setdefault(w, len(vocab)) for w in hyp]
+    return _edit_distance(ref_ids, hyp_ids) / len(ref)
