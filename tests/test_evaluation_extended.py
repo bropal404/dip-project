@@ -261,9 +261,20 @@ def test_synthetic_text_is_deterministic(tmp_path):
 
 
 def test_demo_compress_matched_bitrate():
-    from scripts.demo import compress
+    from scripts import demo
 
     rgb = sample_image(64, 80)
-    fixed, adaptive, over, table = compress(rgb, 2.0, True, True, False, {})
-    assert fixed.shape == adaptive.shape == over.shape == rgb.shape
-    assert table.count("|") > 10
+    result = demo.compress(rgb, 2.0, {})
+    for key in demo.CODECS:
+        assert result[key]["decoded"].shape == rgb.shape
+        assert result[key]["bpp"] <= 2.0  # same budget for both
+        assert 8 * len(result[key]["data"]) / (64 * 80) == pytest.approx(result[key]["bpp"])
+    assert not result["baseline"]["bilevel_map"].any()
+    assert demo.score_card(result).count("|") > 10
+    for crop in demo.zoom(result, (0, 10_000)):  # far outside: clamped into the image
+        assert crop.shape == (64 * demo.ZOOM, 80 * demo.ZOOM, 3)  # image smaller than CROP
+    x, y = demo.default_center(result)
+    assert 0 <= x < 80 and 0 <= y < 64
+    assert all(m.shape == rgb.shape for m in (*demo.error_maps(result), demo.decision_map(result)))
+    fig = demo.rd_curve(rgb, {}, result, qualities=(30, 70))
+    assert len(fig.axes[0].lines) == 4  # 2 curves + 2 operating points

@@ -539,6 +539,11 @@ uv run python -m scripts.run_experiments configs/experiment.toml --out results/
 uv run python -m scripts.demo                           # interactive demo (needs the demo extra)
 ```
 
+- The demo (`scripts/demo.py`) compares two codecs at the same file size: fixed quantization and
+  fixed + bi-level (the best result). It shows a score card (size, ratio, Y-PSNR, SSIM), a 4× zoom
+  that you move by clicking, error maps, the bi-level block map, the image's quality-vs-size curve,
+  and the two `.gu` files for download.
+
 - `data/manifest.csv` (versioned) lists every image with its category and split:
 
   | Category | Calibration | Test | Source |

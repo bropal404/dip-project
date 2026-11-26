@@ -15,6 +15,58 @@ scaling.
 [DOCS.md](DOCS.md) (CLI, file format, configuration, API) · [plan.md](plan.md) (work plan and deviations) ·
 [TODO.md](TODO.md) (original work split).
 
+## Quick start (2 minutes)
+
+```bash
+uv sync --all-extras
+uv run python -m scripts.make_dataset            # downloads Kodak, generates the text images
+
+IMG=data/synthetic/test/text_white_10px.png
+# same budget (1 bit per pixel), with and without the bi-level text mode
+uv run python -m scripts.cli encode $IMG fixed.gu   --mode fixed --target-bpp 1.0
+uv run python -m scripts.cli encode $IMG bilevel.gu --mode fixed --target-bpp 1.0 --bilevel
+uv run python -m scripts.cli decode fixed.gu   -o fixed.bmp
+uv run python -m scripts.cli decode bilevel.gu -o bilevel.bmp
+uv run python -m scripts.cli compare $IMG fixed.bmp   -o diff_fixed.png     # red = error
+uv run python -m scripts.cli compare $IMG bilevel.bmp -o diff_bilevel.png
+```
+
+Expected output: both files are about 24 KB (0.97 and 0.99 bpp). Fixed reaches **18.3 dB** PSNR and bi-level reaches
+**24.5 dB**, and the largest pixel error falls from 600 to 318 (out of 765). Open the two `.bmp` files side by side:
+the fixed one has ringing halos around every letter, the bi-level one has clean strokes.
+
+## Key numbers
+
+All numbers are from the **test split** (18 Kodak photos, 16 synthetic text images). Thresholds were calibrated on a
+separate calibration split. BD-rate = extra bits needed for the same quality as the reference (negative = fewer bits
+= better); median over images, with the 95% CI and the number of images where the method wins.
+
+| Comparison (Y-PSNR BD-rate) | Text | Photos |
+|---|---|---|
+| Proposal's adaptive quantization vs fixed | +4.7% (worse) | +30% (worse, 18/18 images) |
+| Context-coded side info vs plain adaptive | −2.3% | −5.8% |
+| **Bi-level text blocks vs fixed** | **−12.1%** [−14.5, −10.8], 16/16 | −0.2% (no change) |
+| Bi-level on top of adaptive + ctx side info | −11.4% vs adaptive_ctx | −1.0% |
+| Bi-level without the EdgeText gate (ablation) | −17.6% | −1.4%, but GMSD +8.7% and 2× encode time |
+
+Bi-level vs fixed on the other metrics, text: SSIM **−24.4%**, MS-SSIM −19.7%, GMSD −19.8% (all 16/16 or 15/16,
+Wilcoxon p ≤ 6·10⁻⁵).
+
+Text at a matched bitrate (means over the 16 test images):
+
+| Bitrate | Config | Y-PSNR | OCR CER | Ringing | Smallest legible font |
+|---|---|---|---|---|---|
+| 1.0 bpp | fixed | 20.2 dB | 0.35 | 17.4 | 12 px |
+| 1.0 bpp | fixed + bi-level | **23.6 dB** | **0.18** | **11.5** | **10 px** |
+| 1.5 bpp | fixed | 22.9 dB | 0.21 | 13.1 | 10 px |
+| 1.5 bpp | fixed + bi-level | **25.4 dB** | **0.14** | **9.6** | **9 px** |
+
+At 0.5 bpp the fixed codec makes no font size legible, while bi-level still reads 14 px text. About 40% of text
+blocks choose the bi-level mode at 1 bpp, versus 2% of photo blocks. Encoding is slower (0.7 s → 1.6 s per Kodak
+photo), because the mask coder is pure Python.
+
+Full tables after a run: `results/tables/bd_bilevel_vs_fixed.md`, `bilevel_usage.md`, `bd_bilevel_gate.md`.
+
 ## Results in one paragraph
 
 On 18 Kodak test photos and 16 synthetic text images, the proposal's adaptive quantization does **not** beat fixed
@@ -70,8 +122,19 @@ uv run python -m scripts.cli encode page.png page.gu --target-bpp 1.0 --bilevel
 uv run python -m scripts.cli decode photo.gu -o out.bmp --deblock --bilateral
 uv run python -m scripts.cli decode photo.gu --show
 uv run python -m scripts.cli compare photo.png out.bmp -o diff.png
-uv run python -m scripts.demo            # interactive fixed-vs-adaptive comparison at a matched bitrate
+uv run python -m scripts.demo            # web demo at http://localhost:7860
 ```
+
+**Demo.** `uv run python -m scripts.demo` opens a web page comparing the baseline (fixed quantization) with our best
+codec (fixed + bi-level text blocks), both squeezed to the **same file size**. Steps: pick an example (text or
+photo), set the budget in bits per pixel, press *compress both*. You get:
+- a score card: file size, compression ratio, Y-PSNR, SSIM and the share of bi-level blocks;
+- a 4× zoom (original | baseline | ours), which moves to wherever you click on any image;
+- under *Why*: error maps on a shared scale and the blocks that were coded bi-level;
+- a quality-vs-file-size curve for that image (about 20 s);
+- both `.gu` files for download.
+
+On `text_white_10px` at 1 bpp, ours is +3.8 dB at the same size. On a Kodak photo the two are the same (±0.01 dB).
 
 ## Reproducing the results
 
