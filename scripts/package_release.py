@@ -20,8 +20,8 @@ ROOT = Path(__file__).resolve().parent.parent
 TOP_FILES = ("README.md", "DOCS.md", "AGENTS.md", "plan.md", "TODO.md", "pyproject.toml", "uv.lock")
 PROPOSAL = "Adaptive DCT-Based Image Compression - Ujjwal, Gopal.pdf"
 CODE_DIRS = ("encoder", "decoder", "evaluation", "lib", "scripts", "tests", "configs", "report")
-SKIP_PARTS = {"__pycache__", ".pytest_cache", ".ruff_cache"}
-SKIP_SUFFIXES = {".pyc", ".pyo", ".gu", ".ARW", ".zip"}
+SKIP_PARTS = {"__pycache__", ".pytest_cache", ".ruff_cache", "raw"}  # raw = download cache
+SKIP_SUFFIXES = {".pyc", ".pyo", ".gu", ".ARW", ".zip", ".parquet"}
 
 
 def _walk(directory: Path):

@@ -294,6 +294,39 @@ def merge_partial_sweep(config: dict, out: Path, names: list[str]) -> None:
         writer.writerows(kept + new)
 
 
+REGION_METRICS = ["psnr_gt_text", "psnr_gt_picture", "psnr_gt_background",
+                  "ssim_gt_text", "ssim_gt_picture"]  # fmt: skip
+
+
+def make_region_tables(config: dict, rows: list[dict], out: Path) -> None:
+    """Region-wise results on images with ground-truth region masks (skipped otherwise).
+
+    BD-rate uses the WHOLE-image bpp as rate and the region's PSNR / SSIM as quality: "how
+    many more bits does the whole file need for the same quality inside the text (picture,
+    background) regions". The masks are human annotations, not the codec's classes.
+    """
+    region_rows = [r for r in rows if r.get("psnr_gt_text") is not None]
+    if not region_rows:
+        return
+    available = {r["config"] for r in region_rows}
+    tables, figures = out / "tables", out / "figures"
+    tested = [c for c in config["configs"] if c != "fixed" and c in available]
+    analysis.write_table(
+        analysis.bd_summary(region_rows, "fixed", tested, ["y_psnr", *REGION_METRICS]),
+        tables / "bd_regions_vs_fixed",
+        "Region-wise BD-rate vs fixed (rate = whole-image bpp; quality inside each "
+        "ground-truth region)",
+    )
+    analysis.write_table(
+        analysis.matched_table(region_rows, ["y_psnr", *REGION_METRICS, "bilevel_fraction"]),
+        tables / "matched_regions",
+        "Region-wise quality at matched bitrate (target sweep, mean over images)",
+    )
+    panel = _present(["fixed", "fixed_bilevel", "adaptive_ctx_bilevel", "libjpeg"], available)
+    for metric in ("psnr_gt_text", "psnr_gt_picture", "psnr_gt_background"):
+        plots.plot_rd_curves(out / "results.csv", metric, figures / f"rd_{metric}.png", panel)
+
+
 def main(argv: list[str] | None = None) -> int:
     """
     Input:  argv - config path, --out, optional --skip-* switches.
@@ -323,6 +356,7 @@ def main(argv: list[str] | None = None) -> int:
         experiments.run_sweep(config, out)
         print(f"sweep done: {out / 'results.csv'}", flush=True)
     make_tables_and_figures(config, out)
+    make_region_tables(config, analysis.load_results(out / "results.csv"), out)
     print("tables and figures done", flush=True)
     if not args.skip_sensitivity:
         qualities = [int(q) for q in args.sensitivity_qualities.split(",")]

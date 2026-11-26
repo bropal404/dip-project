@@ -97,11 +97,11 @@ def fetch_kodak(data_dir: Path, download: bool = True) -> list[dict]:
     return rows
 
 
-def write_manifest(rows: list[dict], path: Path) -> Path:
-    """Write the manifest CSV (columns path, category, split, reference), sorted by path."""
+def write_manifest(rows: list[dict], path: Path, columns: list[str] = MANIFEST_COLUMNS) -> Path:
+    """Write the manifest CSV (default columns path, category, split, reference), sorted by path."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", newline="") as fh:
-        writer = csv.DictWriter(fh, fieldnames=MANIFEST_COLUMNS)
+        writer = csv.DictWriter(fh, fieldnames=columns)
         writer.writeheader()
         writer.writerows(sorted(rows, key=lambda r: (r["category"], r["split"], r["path"])))
     return path

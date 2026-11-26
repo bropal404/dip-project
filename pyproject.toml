@@ -20,6 +20,9 @@ ocr = [
 demo = [
     "gradio>=6.32.0",
 ]
+realdata = [
+    "pyarrow>=26.0.1",
+]
 
 [dependency-groups]
 dev = [

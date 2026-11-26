@@ -267,3 +267,25 @@ def region_ssim(
     if not mask.any():
         return None
     return float(smap[mask].mean())
+
+
+def mask_psnr(original: np.ndarray, reconstructed: np.ndarray, mask: np.ndarray) -> Optional[float]:
+    """Luma PSNR over the pixels where mask is True (None if the mask is empty)."""
+    a, b = _pair(original, reconstructed)
+    mask = np.asarray(mask, dtype=bool)
+    if mask.shape != a.shape:
+        raise ValueError(f"mask {mask.shape} does not match image {a.shape}")
+    if not mask.any():
+        return None
+    return psnr(a[mask], b[mask])
+
+
+def mask_ssim(original: np.ndarray, reconstructed: np.ndarray, mask: np.ndarray) -> Optional[float]:
+    """Mean luma SSIM-map value over the pixels where mask is True (None if empty)."""
+    smap = ssim_map(original, reconstructed)
+    mask = np.asarray(mask, dtype=bool)
+    if mask.shape != smap.shape:
+        raise ValueError(f"mask {mask.shape} does not match image {smap.shape}")
+    if not mask.any():
+        return None
+    return float(smap[mask].mean())

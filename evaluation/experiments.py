@@ -62,6 +62,8 @@ from evaluation.metrics import (
     blocking_ratio,
     bpp,
     gmsd,
+    mask_psnr,
+    mask_ssim,
     ms_ssim,
     psnr,
     region_psnr,
@@ -76,12 +78,17 @@ from lib.config import BlockClass, CodecConfig, QuantMode
 
 LIBJPEG = "libjpeg"
 _CLASS_SUFFIX = {BlockClass.FLAT: "flat", BlockClass.EDGE_TEXT: "edge", BlockClass.TEXTURE: "texture"}
+# Ground-truth region labels of the manifest's optional "regions" mask (scripts/real_datasets.py).
+# Independent of the codec's classifier: the masks come from human layout / word annotations.
+GT_REGIONS = {0: "background", 1: "text", 2: "picture"}
 
 RESULT_COLUMNS = [
     "image", "category", "split", "config", "mode", "sweep", "target_bpp", "quality",
     "total_bytes", "side_info_bytes", "bpp", "side_info_fraction",
     "psnr", "y_psnr", "ssim", "ms_ssim", "gmsd", "blocking", "blocking_ratio", "ringing",
     "psnr_flat", "psnr_edge", "psnr_texture", "ssim_flat", "ssim_edge", "ssim_texture",
+    "psnr_gt_background", "psnr_gt_text", "psnr_gt_picture",
+    "ssim_gt_background", "ssim_gt_text", "ssim_gt_picture",
     "bpp_side", "bpp_luma_flat", "bpp_luma_edge", "bpp_luma_texture", "bpp_chroma",
     "n_edge_directional", "bpp_bilevel", "bilevel_fraction", "cer", "wer",
     "encode_s", "decode_s",
@@ -218,8 +225,27 @@ def _libjpeg(rgb: np.ndarray, quality: int) -> tuple[np.ndarray, int]:
     return np.asarray(Image.open(buf).convert("RGB")), n
 
 
+def load_regions(path: str | None, shape: tuple[int, int]) -> np.ndarray | None:
+    """uint8 ground-truth label mask from the manifest's "regions" column (None if absent)."""
+    if not path:
+        return None
+    from PIL import Image
+
+    with Image.open(path) as im:
+        mask = np.asarray(im)
+    if mask.shape != shape:
+        raise ValueError(f"region mask {path} is {mask.shape}, image is {shape}")
+    unknown = set(np.unique(mask).tolist()) - set(GT_REGIONS)
+    if unknown:
+        raise ValueError(f"region mask {path} has unknown labels {sorted(unknown)}")
+    return mask
+
+
 def _quality_metrics(
-    rgb: np.ndarray, decoded: np.ndarray, ref_classes: np.ndarray | None
+    rgb: np.ndarray,
+    decoded: np.ndarray,
+    ref_classes: np.ndarray | None,
+    regions: np.ndarray | None = None,
 ) -> dict:
     out = {
         "psnr": psnr(rgb, decoded),
@@ -237,6 +263,10 @@ def _quality_metrics(
             continue
         out[f"psnr_{suffix}"] = region_psnr(rgb, decoded, ref_classes, cls)
         out[f"ssim_{suffix}"] = region_ssim(rgb, decoded, ref_classes, cls)
+    for label, name in GT_REGIONS.items():
+        mask = None if regions is None else regions == label
+        out[f"psnr_gt_{name}"] = None if mask is None else mask_psnr(rgb, decoded, mask)
+        out[f"ssim_gt_{name}"] = None if mask is None else mask_ssim(rgb, decoded, mask)
     return out
 
 
@@ -257,6 +287,7 @@ def _evaluate_gu(
     cfg: CodecConfig,
     ref_classes: np.ndarray,
     encode_s: float,
+    regions: np.ndarray | None = None,
 ) -> dict:
     height, width = rgb.shape[:2]
     pixels = height * width
@@ -286,7 +317,7 @@ def _evaluate_gu(
         row[f"bpp_luma_{suffix}"] = bits / pixels
     # block bits exclude the final padding of the luma payload (< 8 bits)
     assert int(block_bits.sum()) <= luma_bits < int(block_bits.sum()) + 8
-    row.update(_quality_metrics(rgb, decoded, ref_classes))
+    row.update(_quality_metrics(rgb, decoded, ref_classes, regions))
     return row, decoded
 
 
@@ -302,6 +333,7 @@ def evaluate_image_config(job: dict) -> list[dict]:
     rgb = load_image(row["path"])
     reference = Path(row["reference"]).read_text() if row.get("reference") else None
     ref_classes = reference_class_map(rgb, job["shared"])
+    regions = load_regions(row.get("regions"), rgb.shape[:2])
     base = {
         "image": row["path"],
         "category": row["category"],
@@ -323,7 +355,7 @@ def evaluate_image_config(job: dict) -> list[dict]:
                 side_info_fraction=0.0,
                 encode_s=elapsed,
             )
-            out.update(_quality_metrics(rgb, decoded, ref_classes))
+            out.update(_quality_metrics(rgb, decoded, ref_classes, regions))
             results.append(out)
         return results
 
@@ -336,7 +368,7 @@ def evaluate_image_config(job: dict) -> list[dict]:
         t0 = time.perf_counter()
         cache[q] = encode_image(rgb, cfg)
         times[q] = time.perf_counter() - t0
-        metrics, _ = _evaluate_gu(rgb, *cache[q], cfg, ref_classes, times[q])
+        metrics, _ = _evaluate_gu(rgb, *cache[q], cfg, ref_classes, times[q], regions)
         results.append({**base, "sweep": "quality", "target_bpp": None, "quality": q, **metrics})
     for target in job["target_bpps"]:
         cfg = dataclasses.replace(CodecConfig.for_experiment(mode, 50, **spec["params"]), **post)
@@ -347,7 +379,7 @@ def evaluate_image_config(job: dict) -> list[dict]:
             continue
         cfg = dataclasses.replace(cfg, quality=rc.quality)
         metrics, decoded = _evaluate_gu(
-            rgb, rc.data, rc.info, cfg, ref_classes, time.perf_counter() - t0
+            rgb, rc.data, rc.info, cfg, ref_classes, time.perf_counter() - t0, regions
         )
         metrics.update(_ocr_metrics(decoded, reference, job["ocr_upscale"]))
         results.append(

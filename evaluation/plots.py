@@ -103,6 +103,9 @@ _METRICS = {
     "blocking_ratio": "blocking ratio (1 = no grid)",
     "ringing": "ringing near edges (grey levels)",
     "cer": "OCR character error rate",
+    "psnr_gt_text": "Y-PSNR in annotated text regions (dB)",
+    "psnr_gt_picture": "Y-PSNR in annotated picture regions (dB)",
+    "psnr_gt_background": "Y-PSNR in unannotated background (dB)",
 }
 
 

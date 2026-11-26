@@ -2,7 +2,8 @@
 
 Branch: `extensions-gopal`.
 Status on 2026-11-25: the codec, filters, metrics, sweep and plots are implemented.
-`uv run pytest` gives 231 passed and 1 skipped. `data/` and `results/` are empty.
+At that point `uv run pytest` gave 231 passed and 1 skipped, and `data/` and `results/` were empty.
+(Historical. Current status: all items below are done, and `uv run pytest` gives 353 passed and 1 skipped as of 2026-11-26.)
 
 The plan has four parts:
 

@@ -67,6 +67,22 @@ photo), because the mask coder is pure Python.
 
 Full tables after a run: `results/tables/bd_bilevel_vs_fixed.md`, `bilevel_usage.md`, `bd_bilevel_gate.md`.
 
+**Held-out real images** (report §6.9). The test set has 50 real scanned forms (FUNSD), 30 mixed
+text+picture pages (DocLayNet) and 30 GUI screenshots (ScreenSpot-v2). Parameters are frozen at the
+calibration above, and none of these images informed any choice. Y-PSNR BD-rate vs fixed, median, wins:
+
+| Comparison | Scans (50) | Mixed pages (30) | Screenshots (30) |
+|---|---|---|---|
+| Bi-level, EdgeText-gated (headline) | −1.6%, 50/50 | −1.2%, 29/30 | −2.7%, 28/30 |
+| Bi-level, no gate (ablation) | **−6.3%**, 50/50 | **−5.3%**, 30/30 | **−12.5%**, 28/30 |
+| Proposal's adaptive + ctx side info | +3.2% (worse) | +8.5% (worse) | +14.6% (worse) |
+| libjpeg (external reference) | +3.3% | +2.4% | – |
+
+Region-wise on the annotated mixed pages, the ungated mode improves text regions (−4.8%) *and* picture
+regions (−6.1%). Pictures are not sacrificed. The gate is too conservative on real text: only 5–9% of blocks
+switch, against 40% on synthetic text. Tables are in `results/real/tables/` (`bd_regions_vs_fixed.md`,
+`matched_regions.md`).
+
 ## Results in one paragraph
 
 On 18 Kodak test photos and 16 synthetic text images, the proposal's adaptive quantization does **not** beat fixed
@@ -76,7 +92,7 @@ why: high-activity edge blocks get *coarser* low/mid frequencies, and the freed 
 buy little. Of the extensions, context-coded side info helps on every image (−5.8% photos, −2.3% text vs plain
 adaptive). The direction-aware mask is a small net loss. The Texture-only bilateral filter is the one
 class-dependent component with a real gain (text SSIM −7% BD), but it hurts photos above 1 bpp. Details, CIs and
-caveats (no real scanned documents were available) are in the [report](report/report.md).
+caveats (OCR legibility is measured on synthetic text only) are in the [report](report/report.md).
 
 **The positive result: bi-level text blocks.** The diagnosis says the DCT is the wrong representation for sharp
 strokes. So an EdgeText block may instead be coded as two grey levels and a binary mask:
@@ -106,8 +122,8 @@ fixed). Photos are unchanged on PSNR. See [report §6.8](report/report.md).
 ## Setup
 
 ```bash
-uv sync --all-extras         # core + optional OCR (pytesseract), demo (gradio), RAW (rawpy)
-uv run pytest                # 340+ tests
+uv sync --all-extras         # core + optional OCR (pytesseract), demo (gradio), RAW (rawpy), realdata (pyarrow)
+uv run pytest                # 353 passed, 1 skipped (as of 2026-11-26)
 uv run ruff check .
 ```
 
@@ -142,6 +158,9 @@ On `text_white_10px` at 1 bpp, ours is +3.8 dB at the same size. On a Kodak phot
 uv run python -m scripts.make_dataset    # 24 Kodak photos (SHA-256 checked) + 20 synthetic text images
 uv run python -m scripts.calibrate --manifest data/manifest.csv --filters --bilevel --out results/calibration.json
 uv run python -m scripts.run_experiments configs/experiment.toml --out results/
+# held-out real images (scans, mixed pages, screenshots): ~360 MB download cache in data/real/raw/
+uv run python -m scripts.real_datasets
+uv run python -m scripts.run_experiments configs/experiment_real.toml --out results/real/ --skip-sensitivity
 ```
 
 - Calibration reads only the calibration split, and the sweep evaluates only the test split.
@@ -149,6 +168,11 @@ uv run python -m scripts.run_experiments configs/experiment.toml --out results/
 - The full run takes about 35 minutes on 16 cores and writes `results/`: `results.csv`, `tables/`, `figures/`,
   `qualitative/` and `manifest.json`, which records versions and image hashes.
 - `data/` images and `results/` are git-ignored. The report's figures are copied into `report/figures/`.
+
+**Submission archive.** `uv run python -m scripts.package_release --with-data --with-results` writes
+`dist/dct-codec-release.zip` (~32 MB). It is built from an allow-list: code, tests, configs, report, docs,
+the proposal, `data/` and `results/`. Scratch files are left out (RAW photos, `.bmp`/`.gu` leftovers, old
+archives, `__pycache__`). Without `--with-data`, the dataset is rebuilt exactly by `scripts.make_dataset`.
 
 ## Design decisions and deviations from the proposal
 
@@ -169,5 +193,5 @@ Every parameter below is a field of `CodecConfig` in `lib/config.py`.
 | Directional EdgeText (extension) | Optional. A per-block structure tensor labels EdgeText blocks horizontal / vertical / mixed; only the matching DCT rows or columns of the high band keep the unscaled matrix (2 extra side-info bits per EdgeText block). | Separate ablation rows (`adaptive_ctx_dir`, ...). |
 | Bi-level text blocks (extension) | Optional (`bilevel = true`, header `FLAG_BILEVEL`, an extra BILEVEL section after the planes). Only EdgeText blocks may switch, and only when the rate-distortion cost is lower. λ multiplier 0.1, calibrated on the calibration split. Not in the proposal. | Separate rows (`fixed_bilevel`, `adaptive_ctx_bilevel`, ablation `fixed_bilevel_all`). The mode's bits are counted in the total and in `bpp_bilevel`. |
 | Thresholds | Calibrated on the calibration split only: `flat_activity_max = 38.87`, `edge_text_edge_density_min = 0.219`, `coherence_min = 0.535`, deblocking α = 40, β = 6, bilateral σ_r = 30, bi-level λ multiplier = 0.1. | Shared by every configuration. |
-| Data | Kodak (24 photos) plus a generated synthetic-text set. Real documents and screenshots were not available. | Claims about real documents and mixed content are **untested**; text results come from synthetic images only. |
+| Data | Kodak (24 photos) and a generated synthetic-text set for calibration and the main tests. Real scans (FUNSD), mixed pages (DocLayNet) and screenshots (ScreenSpot-v2) are a held-out set with frozen parameters. | Real images are evaluated for rate–distortion, including region-wise; OCR legibility comes from synthetic text only. |
 | OCR | Tesseract 5 on a 3× bicubic upscale (the same for every method), page segmentation mode 6. "Legible" means CER ≤ 10% for that font size and every larger one; the plan said 5%, but the uncompressed 8 px text already has 7–9% CER. | Legibility is relative to what OCR can read on the originals, which is reported alongside. |

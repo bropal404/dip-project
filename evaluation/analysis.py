@@ -32,6 +32,8 @@ _NUMERIC = {
     "psnr_flat", "psnr_edge", "psnr_texture", "ssim_flat", "ssim_edge", "ssim_texture",
     "bpp_side", "bpp_luma_flat", "bpp_luma_edge", "bpp_luma_texture", "bpp_chroma",
     "n_edge_directional", "bpp_bilevel", "bilevel_fraction", "cer", "wer", "encode_s", "decode_s", "factor", "bd_rate",
+    "psnr_gt_background", "psnr_gt_text", "psnr_gt_picture",
+    "ssim_gt_background", "ssim_gt_text", "ssim_gt_picture",
 }  # fmt: skip
 _LOWER_IS_BETTER = {"gmsd", "blocking", "blocking_ratio", "ringing", "cer", "wer"}
 _FONT = re.compile(r"text_(?P<bg>[a-z]+)_(?P<size>\d+)px")
