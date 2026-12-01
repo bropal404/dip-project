@@ -19,14 +19,24 @@ Layout (all multi-byte integers big-endian):
       scale_min     f32
       scale_max     f32
       edge_cutoff   u8   zig-zag index where EdgeText scaling stops (0..64)
+      flags         u8   (v2 only) bit0 FLAG_CONTEXT_SIDE_INFO, bit1 FLAG_DIRECTIONAL,
+                         bit2 FLAG_BILEVEL
+      direction_band u8  (v2 only) DCT rows/cols kept unscaled for directional EdgeText (0..7)
     SIDE INFO
       length        u32  bytes (0 when quant_mode == FIXED)
       data               see lib/sideinfo.py
     PAYLOAD (one entry per plane: Y, or Y, Cb, Cr)
       length        u32  bytes
       data               Huffman-coded coefficients, see encoder/entropy.py
+    BILEVEL (only when FLAG_BILEVEL is set)
+      length        u32  bytes
+      data               arithmetic-coded block modes, levels and masks, see lib/bilevel.py
 
 Post-processing (deblocking, bilateral) is NOT stored; it is chosen at decode time.
+
+Versions:
+  1  original layout (no flags / direction_band). Still readable: flags = 0, band = 1.
+  2  adds flags and direction_band (2026-11-25, agreed by both owners). Always written.
 """
 
 from __future__ import annotations
@@ -38,12 +48,22 @@ from enum import IntEnum
 from typing import Final
 
 MAGIC: Final[bytes] = b"GU01"
-VERSION: Final[int] = 1
+VERSION: Final[int] = 2
+SUPPORTED_VERSIONS: Final[tuple[int, ...]] = (1, 2)
+
+# Header flag bits (v2).
+FLAG_CONTEXT_SIDE_INFO: Final[int] = 0x01  # side info is arithmetic-coded (lib/sideinfo.py)
+FLAG_DIRECTIONAL: Final[int] = 0x02  # EdgeText blocks carry a direction (encoder/quantization)
+FLAG_BILEVEL: Final[int] = 0x04  # some luma blocks use the bi-level mode (lib/bilevel.py)
+_KNOWN_FLAGS: Final[int] = FLAG_CONTEXT_SIDE_INFO | FLAG_DIRECTIONAL | FLAG_BILEVEL
 
 # magic, version, width, height, color_mode, quant_mode, quality, n_scales,
 # scale_min, scale_max, edge_cutoff
-_HEADER = struct.Struct(">4sBIIBBBBffB")
+_HEADER_V1 = struct.Struct(">4sBIIBBBBffB")
+# ... + flags, direction_band
+_HEADER = struct.Struct(">4sBIIBBBBffBBB")
 HEADER_SIZE: Final[int] = _HEADER.size
+HEADER_SIZE_V1: Final[int] = _HEADER_V1.size
 # u32 big-endian length prefix used for the SIDE INFO section and each plane payload.
 LENGTH = struct.Struct(">I")
 
@@ -73,6 +93,8 @@ class GuHeader:
     scale_min: float
     scale_max: float
     edge_cutoff: int
+    flags: int = 0
+    direction_band: int = 1
 
 
 def _validate(h: GuHeader) -> None:
@@ -90,12 +112,16 @@ def _validate(h: GuHeader) -> None:
         raise ValueError("require 0 < scale_min <= scale_max")
     if not (0 <= h.edge_cutoff <= 64):
         raise ValueError(f"edge_cutoff must be in [0, 64], got {h.edge_cutoff}")
+    if not (0 <= h.flags <= 0xFF) or h.flags & ~_KNOWN_FLAGS:
+        raise ValueError(f"unknown header flags {h.flags:#04x}")
+    if not (0 <= h.direction_band <= 7):
+        raise ValueError(f"direction_band must be in [0, 7], got {h.direction_band}")
 
 
 def pack_header(header: GuHeader) -> bytes:
     """
     Input:  header - GuHeader with validated fields.
-    Output: bytes for the HEADER section (magic .. edge_cutoff), exactly as laid out above.
+    Output: bytes for the HEADER section (magic .. direction_band), always VERSION 2.
             Raise ValueError on out-of-range fields.
             scale_min / scale_max are stored as f32; use f32-exact values (e.g. 0.5, 4.0)
             so encoder and decoder build identical scale tables.
@@ -113,6 +139,8 @@ def pack_header(header: GuHeader) -> bytes:
         header.scale_min,
         header.scale_max,
         header.edge_cutoff,
+        header.flags,
+        header.direction_band,
     )
 
 
@@ -123,14 +151,19 @@ def unpack_header(data: bytes) -> tuple[GuHeader, int]:
             Raise ValueError on bad magic / unsupported version / invalid fields,
             EOFError if data is shorter than the header.
     """
-    if len(data) < HEADER_SIZE:
-        raise EOFError(f"header needs {HEADER_SIZE} bytes, got {len(data)}")
-    fields = _HEADER.unpack_from(data, 0)
-    magic, version, width, height, color, quant, quality, n_scales, smin, smax, cutoff = fields
-    if magic != MAGIC:
-        raise ValueError(f"bad magic {magic!r}, expected {MAGIC!r}")
-    if version != VERSION:
+    if len(data) < 5:
+        raise EOFError(f"header needs at least 5 bytes, got {len(data)}")
+    if data[:4] != MAGIC:
+        raise ValueError(f"bad magic {bytes(data[:4])!r}, expected {MAGIC!r}")
+    version = data[4]
+    if version not in SUPPORTED_VERSIONS:
         raise ValueError(f"unsupported .gu version {version}")
+    layout = _HEADER_V1 if version == 1 else _HEADER
+    if len(data) < layout.size:
+        raise EOFError(f"header needs {layout.size} bytes, got {len(data)}")
+    fields = layout.unpack_from(data, 0)
+    _, _, width, height, color, quant, quality, n_scales, smin, smax, cutoff = fields[:11]
+    flags, band = (0, 1) if version == 1 else fields[11:]
     try:
         color_mode, quant_mode = ColorMode(color), GuQuantMode(quant)
     except ValueError as exc:
@@ -145,9 +178,11 @@ def unpack_header(data: bytes) -> tuple[GuHeader, int]:
         scale_min=smin,
         scale_max=smax,
         edge_cutoff=cutoff,
+        flags=flags,
+        direction_band=band,
     )
     _validate(header)
-    return header, HEADER_SIZE
+    return header, layout.size
 
 
 def block_grid(height: int, width: int, block: int = 8) -> tuple[int, int]:

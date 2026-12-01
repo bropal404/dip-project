@@ -7,7 +7,7 @@ import numpy as np
 
 from lib.config import BlockClass, CodecConfig, QuantMode
 
-_SCALE_FORMULAS = ("inverse", "literal")
+_SCALE_FORMULAS = ("inverse", "literal", "tm5")
 
 
 def reference_activity(activity: np.ndarray, eps: float = 1e-6) -> float:
@@ -29,6 +29,8 @@ def activity_scale(activity: np.ndarray, a_avg: float, formula: str = "inverse")
     Output: float64 scale (nby, nbx):
               "inverse" (default): (A + A_avg) / (2 * A_avg)  -> 0.5 at A=0, 1 at A=A_avg
               "literal":           2 * A_avg / (A + A_avg)    -> proposal as printed
+              "tm5":     (2A + A_avg) / (A + 2 * A_avg)       -> MPEG-2 Test Model 5
+                         normalized activity, range (0.5, 2), 1 at A = A_avg
             Not yet clipped; apply_class_constraints / scale_to_index clip to the table.
     """
     if formula not in _SCALE_FORMULAS:
@@ -38,6 +40,8 @@ def activity_scale(activity: np.ndarray, a_avg: float, formula: str = "inverse")
     activity = np.asarray(activity, dtype=np.float64)
     if formula == "inverse":
         return (activity + a_avg) / (2.0 * a_avg)
+    if formula == "tm5":
+        return (2.0 * activity + a_avg) / (activity + 2.0 * a_avg)
     return (2.0 * a_avg) / (activity + a_avg)
 
 

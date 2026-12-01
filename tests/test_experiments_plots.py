@@ -56,31 +56,46 @@ def test_load_config_invalid(tmp_path, text):
         experiments.load_experiment_config(_write(tmp_path, text))
 
 
-def test_run_sweep_with_fake_codec(monkeypatch, tmp_path):
-    """one row per image x mode x quality, CSV + run manifest written"""
-    img = np.random.default_rng(0).integers(0, 256, (16, 16, 3), dtype=np.uint8)
-    Image.fromarray(img).save(tmp_path / "a.png")
+def test_run_sweep_real_codec(tmp_path):
+    """rows per image x config x (quality + reachable target), CSV + run manifest written"""
+    from tests.fakes import sample_image
+
+    Image.fromarray(sample_image(48, 64)).save(tmp_path / "a.png")
     manifest = tmp_path / "manifest.csv"
     manifest.write_text(
         f"path,category,split\n{tmp_path / 'a.png'},photo,test\nx.png,doc,calibration\n"
     )
-    monkeypatch.setattr(
-        experiments,
-        "encode_image",
-        lambda rgb, cfg: (b"x" * 100, {"total_bytes": 100, "side_info_bytes": 10}),
-    )
-    monkeypatch.setattr(experiments, "side_info_fraction", lambda side, total: side / total)
-    monkeypatch.setattr(experiments, "decode_gu", lambda data, cfg: (rgb_noisy(img), {}))
-    config = {
-        "name": "t", "manifest": str(manifest), "split": "test",
-        "qualities": [30, 60], "modes": ["fixed", "full_pipeline"], "params": {},
-    }  # fmt: skip
+    text = """
+[experiment]
+manifest = "MANIFEST"
+qualities = [30, 60]
+target_bpps = [2.0, 0.001]
+configs = ["fixed", "adaptive_ctx", "jpeg"]
+workers = 1
+[configs.adaptive_ctx]
+mode = "full_pipeline"
+side_info_coding = "auto"
+edge_directional = true
+[configs.jpeg]
+mode = "libjpeg"
+""".replace("MANIFEST", str(manifest))
+    config = experiments.load_experiment_config(_write(tmp_path, text))
+    assert config["configs"]["adaptive_ctx"]["params"]["edge_directional"] is True
     csv_path = experiments.run_sweep(config, tmp_path / "out")
     rows = list(csv.DictReader(open(csv_path)))
-    assert len(rows) == 4
+    # 2 qualities x 3 configs + 1 reachable target x 2 .gu configs (0.001 bpp unreachable)
+    assert len(rows) == 8
     assert {r["category"] for r in rows} == {"photo"}
-    assert float(rows[0]["bpp"]) == pytest.approx(100 * 8 / 256)
-    assert float(rows[0]["side_info_fraction"]) == pytest.approx(0.1)
+    for r in rows:
+        assert float(r["bpp"]) == pytest.approx(int(r["total_bytes"]) * 8 / (48 * 64))
+        if r["sweep"] == "target":
+            assert float(r["bpp"]) <= 2.0
+        assert float(r["y_psnr"]) > 20
+    gu = [r for r in rows if r["mode"] != "libjpeg"]
+    for r in gu:  # bits per class + side + chroma add up to the total (up to header/padding)
+        parts = sum(float(r[k]) for k in ("bpp_side", "bpp_luma_flat", "bpp_luma_edge",
+                                          "bpp_luma_texture", "bpp_chroma"))
+        assert parts <= float(r["bpp"]) < parts + 0.1
     meta = json.loads((tmp_path / "out" / "manifest.json").read_text())
     assert meta["images"][0]["category"] == "photo" and len(meta["images"][0]["sha256"]) == 64
     plots.plot_rd_curves(csv_path, "psnr", tmp_path / "out" / "rd.png")

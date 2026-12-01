@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from lib.config import BlockClass, CodecConfig
+from lib.config import BlockClass, CodecConfig, EdgeDirection
 
 
 def classify_blocks(activity: np.ndarray, edge_density: np.ndarray, cfg: CodecConfig) -> np.ndarray:
@@ -37,3 +37,30 @@ def classify_blocks(activity: np.ndarray, edge_density: np.ndarray, cfg: CodecCo
         BlockClass.FLAT,
         np.where(edge_text, BlockClass.EDGE_TEXT, BlockClass.TEXTURE),
     ).astype(np.uint8)
+
+
+def classify_directions(
+    class_map: np.ndarray, coherence: np.ndarray, angle: np.ndarray, cfg: CodecConfig
+) -> np.ndarray:
+    """
+    Input:  class_map - uint8 (nby, nbx); coherence, angle - from
+            encoder.activity.block_orientation (angle = dominant gradient angle, degrees).
+            cfg - coherence_min, direction_angle_max.
+    Output: uint8 (nby, nbx) EdgeDirection codes; non-EdgeText blocks are MIXED (0):
+              coherence < coherence_min                    -> MIXED
+              |angle| >= 90 - direction_angle_max          -> HORIZONTAL (gradient vertical)
+              |angle| <= direction_angle_max               -> VERTICAL   (gradient horizontal)
+              otherwise (diagonal)                         -> MIXED
+    """
+    class_map = np.asarray(class_map)
+    coherence = np.asarray(coherence, dtype=np.float64)
+    angle = np.abs(np.asarray(angle, dtype=np.float64))
+    if not (class_map.shape == coherence.shape == angle.shape):
+        raise ValueError("class_map, coherence and angle must have the same shape")
+    oriented = (class_map == BlockClass.EDGE_TEXT) & (coherence >= cfg.coherence_min)
+    horizontal = oriented & (angle >= 90.0 - cfg.direction_angle_max)
+    vertical = oriented & (angle <= cfg.direction_angle_max)
+    out = np.full(class_map.shape, EdgeDirection.MIXED, dtype=np.uint8)
+    out[horizontal] = EdgeDirection.HORIZONTAL
+    out[vertical] = EdgeDirection.VERTICAL
+    return out

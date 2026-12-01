@@ -10,6 +10,7 @@ field only after both Ujjwal and Gopal agree; tuning a default value is fine.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from enum import Enum, IntEnum
 from typing import Final
@@ -140,6 +141,19 @@ class BlockClass(IntEnum):
     TEXTURE = 2
 
 
+class EdgeDirection(IntEnum):
+    """Dominant edge direction of an EdgeText block (directional mask, format v2).
+
+    HORIZONTAL: edges run horizontally (gradient mostly vertical) -> energy in DCT column 0.
+    VERTICAL:   edges run vertically (gradient mostly horizontal) -> energy in DCT row 0.
+    MIXED:      no single direction (low coherence or diagonal) -> zig-zag edge_cutoff rule.
+    """
+
+    MIXED = 0
+    HORIZONTAL = 1
+    VERTICAL = 2
+
+
 class QuantMode(Enum):
     """The four experiment configurations (baselines / ablations)."""
 
@@ -203,6 +217,7 @@ class CodecConfig:
     # "inverse" (agreed default): scale = (A + A_avg) / (2 * A_avg)
     #     -> flat blocks finer (scale < 1), busy blocks coarser; matches proposal text.
     # "literal": scale = 2 * A_avg / (A + A_avg), proposal formula as printed.
+    # "tm5":     scale = (2A + A_avg) / (A + 2 * A_avg), MPEG-2 Test Model 5 (prior work).
     scale_formula: str = "inverse"
     activity_eps: float = 1e-6  # floor on A_avg (constant images)
     flat_scale_cap: float = 1.0  # Flat: scale <= this
@@ -211,6 +226,25 @@ class CodecConfig:
     n_scales: int = 16  # [header] -> 4-bit index; side info = 2 + 4 = 6 bits/block
     scale_min: float = 0.5  # [header] log-spaced table endpoints; scales are clipped here
     scale_max: float = 4.0  # [header]
+
+    # --- Side-info coding (format v2) ----------------------------- (shared)
+    # "raw": fixed-width fields (6 bits/block by default).
+    # "context": adaptive arithmetic coding with neighbour contexts (lib/sideinfo.py).
+    # "auto": encode both, keep the smaller (never worse than raw).
+    side_info_coding: str = "raw"
+
+    # --- Directional EdgeText mask (format v2) ---------------------- (shared)
+    edge_directional: bool = False  # [header flag] per-EdgeText-block direction
+    coherence_min: float = 0.5  # structure-tensor coherence below this -> MIXED
+    direction_angle_max: float = 22.5  # degrees from an axis still counted as that axis
+    direction_band: int = 1  # [header] DCT rows/cols (0..band) kept unscaled
+
+    # --- Bi-level block mode (format v2, FLAG_BILEVEL) -------------- (Gopal)
+    # A luma block may be coded as two grey levels + a context-coded binary mask instead
+    # of DCT coefficients, when that has lower rate-distortion cost (encoder/bilevel.py).
+    bilevel: bool = False  # [header flag]
+    bilevel_lambda_mult: float = 0.25  # lambda = mult * ln2/6 * median(Q)^2; calibrated
+    bilevel_classes: str = "edge"  # "edge": only EdgeText blocks may switch; "all": ablation
 
     # --- Quantization --------------------------------------------- (Gopal)
     # EdgeText: zig-zag positions < edge_cutoff (anti-diagonals u+v <= 6) are scaled,
@@ -248,7 +282,7 @@ class CodecConfig:
             raise ValueError(f"unknown chroma_kernel {self.chroma_kernel!r}")
         if self.edge_detector not in ("canny", "sobel_otsu"):
             raise ValueError(f"unknown edge_detector {self.edge_detector!r}")
-        if self.scale_formula not in ("inverse", "literal"):
+        if self.scale_formula not in ("inverse", "literal", "tm5"):
             raise ValueError(f"unknown scale_formula {self.scale_formula!r}")
         if not (0.0 < self.scale_min <= self.scale_max):
             raise ValueError("require 0 < scale_min <= scale_max")
@@ -264,3 +298,15 @@ class CodecConfig:
             raise ValueError(f"unknown chroma_upsample {self.chroma_upsample!r}")
         if self.bilateral_window < 3 or self.bilateral_window % 2 == 0:
             raise ValueError("bilateral_window must be odd and >= 3")
+        if self.side_info_coding not in ("raw", "context", "auto"):
+            raise ValueError(f"unknown side_info_coding {self.side_info_coding!r}")
+        if self.bilevel_classes not in ("edge", "all"):
+            raise ValueError(f"unknown bilevel_classes {self.bilevel_classes!r}")
+        if not (self.bilevel_lambda_mult > 0 and math.isfinite(self.bilevel_lambda_mult)):
+            raise ValueError("bilevel_lambda_mult must be finite and positive")
+        if not (0.0 <= self.coherence_min <= 1.0):
+            raise ValueError("coherence_min must be in [0, 1]")
+        if not (0.0 < self.direction_angle_max <= 45.0):
+            raise ValueError("direction_angle_max must be in (0, 45] degrees")
+        if not (0 <= self.direction_band <= 7):
+            raise ValueError("direction_band must be in [0, 7]")

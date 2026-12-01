@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from lib.format import LENGTH, GuHeader, GuQuantMode, plane_sizes, unpack_header
+from lib.format import FLAG_BILEVEL, LENGTH, GuHeader, GuQuantMode, plane_sizes, unpack_header
 
 
 class GuFormatError(ValueError):
@@ -17,6 +17,7 @@ class ParsedGu:
     header: GuHeader
     side_info: bytes
     plane_payloads: list[bytes]
+    bilevel: bytes = b""  # BILEVEL section (empty unless the header has FLAG_BILEVEL)
 
 
 def _section(data: bytes, pos: int, name: str) -> tuple[bytes, int]:
@@ -55,7 +56,12 @@ def parse_gu(data: bytes) -> ParsedGu:
     for i in range(len(plane_sizes(header))):
         payload, pos = _section(data, pos, f"plane {i}")
         payloads.append(payload)
+    bilevel = b""
+    if header.flags & FLAG_BILEVEL:
+        bilevel, pos = _section(data, pos, "bilevel")
 
     if pos != len(data):
         raise GuFormatError(f"{len(data) - pos} trailing bytes after last plane")
-    return ParsedGu(header=header, side_info=side_info, plane_payloads=payloads)
+    return ParsedGu(
+        header=header, side_info=side_info, plane_payloads=payloads, bilevel=bilevel
+    )

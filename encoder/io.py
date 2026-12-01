@@ -8,6 +8,11 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+# Camera RAW formats, decoded with the optional rawpy package (uv sync --extra raw).
+RAW_SUFFIXES = frozenset(
+    {".dng", ".cr2", ".cr3", ".nef", ".nrw", ".arw", ".orf", ".rw2", ".raf", ".pef", ".srw"}
+)
+
 _HIGH_DEPTH_MODES = ("I;16", "I;16L", "I;16B", "I;16N", "I")
 
 
@@ -43,6 +48,25 @@ def _to_rgb_uint8(img: Image.Image) -> np.ndarray:
     return np.ascontiguousarray(np.asarray(img, dtype=np.uint8))
 
 
+def _load_raw(path: Path) -> np.ndarray:
+    """Demosaic a camera RAW file to RGB uint8 (camera white balance, sRGB, 8-bit)."""
+    try:
+        import rawpy
+    except ImportError as exc:
+        raise ValueError(
+            f"{path.name} is a camera RAW file; install the optional decoder with "
+            "`uv sync --extra raw`"
+        ) from exc
+    try:
+        with rawpy.imread(str(path)) as raw:
+            rgb = raw.postprocess(use_camera_wb=True, output_bps=8)
+    except FileNotFoundError:
+        raise
+    except Exception as exc:  # rawpy raises its own LibRaw error types
+        raise ValueError(f"cannot read RAW image {path}: {exc}") from exc
+    return np.ascontiguousarray(rgb, dtype=np.uint8)
+
+
 def load_image(path: str | Path) -> np.ndarray:
     """
     Input:  path - any Pillow-readable image (PNG, JPEG, BMP, TIFF, ...).
@@ -50,8 +74,13 @@ def load_image(path: str | Path) -> np.ndarray:
             Alpha is composited on white; grayscale is replicated to 3 channels;
             16-bit is scaled to 8-bit. Raise ValueError for unreadable / empty images.
             EXIF orientation is applied; EXIF/ICC metadata is otherwise ignored.
+            Camera RAW files (RAW_SUFFIXES) are demosaiced with rawpy (optional extra).
     """
     path = Path(path)
+    if path.suffix.lower() in RAW_SUFFIXES:
+        if not path.is_file():
+            raise FileNotFoundError(f"no such file: {path}")
+        return _load_raw(path)
     try:
         with Image.open(path) as img:
             img.load()

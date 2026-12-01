@@ -10,3 +10,23 @@ data/test/*
 !data/calibration/.gitkeep
 !data/test/.gitkeep
 results/
+*.ARW
+/*.bmp
+/*.gu
+/*.jpeg
+dev_response.txt
+
+# Local scratch files (camera RAW inputs, ad-hoc encode/decode outputs)
+*.ARW
+/*.bmp
+/*.gu
+/*.jpeg
+dev_response.txt
+data/synthetic/*
+!data/synthetic/.gitkeep
+
+# release archives (scripts/package_release.py)
+dist/
+
+# real-image test sets (scripts/real_datasets.py rebuilds them; data/manifest_real.csv is tracked)
+data/real/

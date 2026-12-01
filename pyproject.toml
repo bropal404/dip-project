@@ -10,6 +10,20 @@ dependencies = [
     "scipy>=1.18.1",
 ]
 
+[project.optional-dependencies]
+raw = [
+    "rawpy>=0.28.0",
+]
+ocr = [
+    "pytesseract>=0.3.13",
+]
+demo = [
+    "gradio>=6.32.0",
+]
+realdata = [
+    "pyarrow>=26.0.1",
+]
+
 [dependency-groups]
 dev = [
     "pytest>=9.1.1",

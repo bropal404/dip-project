@@ -6,7 +6,12 @@ Edit someone else's file only after talking to them.
 - **Ujjwal: encoder and spatial analysis.** Turns pixels into class maps and quantization scales, writes the `.gu` file, runs calibration and experiments.
 - **Gopal: frequency domain and decoder.** DCT, quantization matrices, entropy coding, parsing, reconstruction, filters, metrics, CLI.
 
-**Status (2026-10-19):** The scaffolding is done. Every function is a stub whose docstring gives its inputs and
+**Status (2026-11-25):** All of the work below is implemented and tested (`uv run pytest`: all pass, none skipped
+with the `ocr` extra installed). The extensions and the evaluation are on branch `extensions-gopal`; see
+[plan.md](plan.md) for what was added and [report/report.md](report/report.md) for results.
+The checkboxes below are the original 2026-10-19 split and are kept for history.
+
+**Status (2026-10-19, historical):** The scaffolding is done. Every function is a stub whose docstring gives its inputs and
 outputs. `uv run pytest` gives 11 passed (`tests/test_config.py`) and 58 skipped (stub tests).
 
 ---

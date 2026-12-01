@@ -31,7 +31,7 @@ def _install_fakes(monkeypatch, dct_inputs=None):
             dct_inputs.append(np.array(blocks))
         return np.asarray(blocks, dtype=np.float64)
 
-    def build_qmatrices(header, class_map, scale_idx):
+    def build_qmatrices(header, class_map, scale_idx, direction_map=None):
         nby, nbx = -(-header.height // 8), -(-header.width // 8)
         if header.quant_mode == GuQuantMode.FIXED:
             assert class_map is None and scale_idx is None
@@ -39,7 +39,9 @@ def _install_fakes(monkeypatch, dct_inputs=None):
             assert class_map.shape == scale_idx.shape == (nby, nbx)
         return np.ones((nby, nbx, 8, 8))
 
-    def encode_plane(q, is_luma):
+    def encode_plane(q, is_luma, block_bits=None):
+        if block_bits is not None:
+            block_bits.extend([8] * (q.shape[0] * q.shape[1]))
         return (b"L" if is_luma else b"C") + bytes(q.shape[0] * q.shape[1])
 
     monkeypatch.setattr(writer, "pack_header", _fake_pack_header)

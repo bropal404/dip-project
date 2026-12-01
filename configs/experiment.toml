@@ -1,13 +1,113 @@
-# Experiment sweep: uv run python -m scripts.run_experiments configs/experiment.toml --out results/
-# Thresholds in [codec] must come from scripts/calibrate.py on data/calibration/ only.
+# Experiment sweep:
+#   uv run python -m scripts.run_experiments configs/experiment.toml --out results/
+#
+# Thresholds and filter parameters in [codec] come from
+#   uv run python -m scripts.calibrate --manifest data/manifest.csv --filters \
+#       --out results/calibration.json
+# which uses ONLY the calibration split (6 Kodak images + 4 synthetic text images).
+# The sweep below evaluates ONLY the test split (18 Kodak + 16 synthetic text images).
 
 [experiment]
 name = "main"
-manifest = "data/manifest.csv"   # columns: path,category,split[,reference]
+manifest = "data/manifest.csv"   # columns: path,category,split,reference
 split = "test"                   # evaluate on test images only
 qualities = [10, 20, 30, 40, 50, 60, 70, 80, 90]
-modes = ["fixed", "activity_only", "adaptive_no_filters", "full_pipeline"]
+# Rate-controlled points (bpp <= target). Text needs higher rates than photos;
+# targets a category cannot reach at quality 1 are skipped for that image.
+target_bpps = [0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0]
+workers = 0                      # 0 = all CPU cores
+ocr_upscale = 3                  # bicubic x3 before Tesseract, identical for every method
+configs = [
+    "fixed",
+    "activity_only",
+    "tm5",
+    "literal",
+    "adaptive_no_filters",
+    "full_pipeline",
+    "adaptive_ctx",
+    "adaptive_ctx_dir",
+    "adaptive_ctx_dir_filters",
+    "fixed_deblock",
+    "literal_ctx",
+    "fixed_bilevel",
+    "fixed_bilevel_all",
+    "adaptive_ctx_bilevel",
+    "libjpeg",
+]
 
 [codec]
-# Any CodecConfig field except quality / quant_mode / deblocking / bilateral_texture.
+# Shared by every configuration (and by the reference class map used for region metrics).
+# Calibrated on the calibration split, see results/calibration.json.
+flat_activity_max = 38.868
+edge_text_edge_density_min = 0.2186
+coherence_min = 0.5346
+deblock_alpha = 40.0
+deblock_beta = 6.0
+bilateral_sigma_range = 30.0
 scale_formula = "inverse"
+bilevel_lambda_mult = 0.1         # bi-level configs only; calibrated (median BD-rate)
+
+# --- proposal baselines and ablations ------------------------------------------------
+[configs.fixed]
+mode = "fixed"
+
+[configs.activity_only]
+mode = "activity_only"
+
+[configs.tm5]                      # prior work: MPEG-2 Test Model 5 activity normalization
+mode = "activity_only"
+scale_formula = "tm5"
+
+[configs.literal]                  # the proposal's printed formula (see README deviation)
+mode = "adaptive_no_filters"
+scale_formula = "literal"
+
+[configs.adaptive_no_filters]
+mode = "adaptive_no_filters"
+
+[configs.full_pipeline]
+mode = "full_pipeline"
+
+# --- extensions -------------------------------------------------------------------------
+[configs.adaptive_ctx]             # extension 2: context-coded side info
+mode = "adaptive_no_filters"
+side_info_coding = "auto"
+
+[configs.adaptive_ctx_dir]         # + extension 3: direction-aware EdgeText mask
+mode = "adaptive_no_filters"
+side_info_coding = "auto"
+edge_directional = true
+
+[configs.adaptive_ctx_dir_filters] # everything, with post-filters
+mode = "full_pipeline"
+side_info_coding = "auto"
+edge_directional = true
+
+# --- fairness / diagnostic configurations -----------------------------------------------
+[configs.fixed_deblock]            # is the filter gain specific to adaptive? (bilateral needs
+mode = "fixed"                     # classes, so only deblocking can run on a FIXED stream)
+deblocking = true
+
+[configs.literal_ctx]              # the proposal's printed formula + cheap side info
+mode = "adaptive_no_filters"
+scale_formula = "literal"
+side_info_coding = "auto"
+
+# --- extension 5: bi-level text blocks (two grey levels + context-coded mask) ----------
+[configs.fixed_bilevel]            # headline: fixed quantization + bi-level EdgeText blocks
+mode = "fixed"
+bilevel = true
+
+[configs.fixed_bilevel_all]        # ablation: every block may switch (is the class gate useful?)
+mode = "fixed"
+bilevel = true
+bilevel_classes = "all"
+
+[configs.adaptive_ctx_bilevel]     # the proposal's adaptive pipeline + bi-level blocks
+mode = "adaptive_no_filters"
+side_info_coding = "auto"
+bilevel = true
+
+# --- external reference (not a baseline for claims) -------------------------------------
+[configs.libjpeg]
+mode = "libjpeg"
