@@ -1,0 +1,828 @@
+%% =====================================================================
+%%  DIP course project report -- Adaptive DCT-Based Image Compression
+%%  Layout from template_original.tex (AIC class); aic.cls here is a local stand-in, adapted
+%%  for a course report.
+%%  Build:  pdflatex final_report && bibtex final_report && pdflatex final_report && pdflatex final_report
+%%  Every number comes from the experiment outputs (results/ in the code folder).
+%%  Text in RED marks work that is not done or details that the authors must supply.
+%% =====================================================================
+\documentclass{aic}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage{mathtools}
+\usepackage{multirow}
+
+\newcommand{\todo}[1]{\textcolor{red}{\textbf{[TODO: #1]}}}
+\graphicspath{{figures/}}
+
+\articletype{DIGITAL IMAGE PROCESSING -- COURSE PROJECT REPORT}
+\title{Adaptive DCT-based image compression using classical activity and edge analysis}
+\aicauthor[]{Ujjwal Gupta (2024117015)}
+\aicauthor[]{Gopal Kataria (2023112006)}
+\affiliation[]{IIIT Hyderabad}
+\course{Course: Digital Image Processing \quad Instructor: Raghavendra}
+\reportdate{December 2026}
+\runningauthor{Gupta and Kataria}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+JPEG quantizes every $8\times8$ DCT block with the same matrix, even though text, flat areas and texture react
+to quantization in very different ways. We wrote a block-DCT codec from scratch that labels each block Flat,
+EdgeText or Texture using its Sobel gradient activity and Canny edge density, and scales the block's
+quantization matrix according to that label. The class and scale of each block are sent as side information,
+and the decoder can optionally apply deblocking and a bilateral filter restricted to Texture blocks. At equal
+total bitrate, the class-adaptive quantizer needs 29.7\% more bits than a fixed matrix on Kodak photos and
+4.7\% more on synthetic text, and it does not make text easier for OCR to read. Measuring where the bits go
+explains the loss. We also tried four extensions. Two of them help: coding the side information with context
+and, by a wider margin, a bi-level mode for text blocks. The bi-level mode saves 12.1\% of the bits on text,
+more than halves the OCR character error rate at 1\,bpp, and leaves photo PSNR unchanged. On 110 held-out real
+scans, mixed pages and screenshots, the adaptive quantizer is again worse than fixed, while bi-level
+blocks win on 107 images.
+
+
+\end{abstract}
+
+\tableofcontents
+
+%% =====================================================================
+\section{Introduction}\label{sec:intro}
+
+\subsection{Problem}
+JPEG~\cite{itu1992t81,cloudflare_jpeg,youtube_jpeg} splits an image into $8\times8$ blocks, applies the DCT to
+each block, and divides every coefficient by the matching entry of a quantization matrix. Every block in the
+image uses the same matrix, and a single global ``quality'' number scales it. The matrix itself was designed
+from visibility experiments on photographs.
+
+Many of the images we handle are not plain photographs. Screenshots, scanned documents and figures put sharp
+text, flat backgrounds and photographic regions next to each other, and one matrix cannot suit all three,
+because each reacts to quantization differently:
+\begin{itemize}[leftmargin=1.4em]
+\item A step edge, such as the side of a text stroke, spreads its energy over many DCT coefficients, high
+  frequencies included. Coarse quantization of these coefficients makes the decoded edge oscillate (ringing)
+  and blurs thin strokes, so text becomes harder to read.
+\item Flat areas and smooth gradients have no detail in which errors can hide. Coarse quantization of their
+  low and mid frequencies shows up as visible $8\times8$ steps (blocking) and as banding.
+\item Texture such as grass, hair or fabric masks errors, so these blocks can be quantized more coarsely
+  before the loss becomes very visible. Texture blocks are also the most expensive to code, which makes them
+  the place to save bits.
+\end{itemize}
+
+\subsection{Objective}
+The project builds a block-based codec in which the quantization of each $8\times8$ block depends on its
+content. Two classical (non-learned) measurements, gradient activity and edge density, assign each block to one
+of three classes, Flat, EdgeText or Texture, and the class decides how the block's quantization matrix is
+scaled. We set out to answer four questions:
+\begin{enumerate}[leftmargin=1.6em]
+\item Does class-conditioned quantization use fewer bits than a fixed JPEG-style matrix at the same quality,
+  and does it beat activity-only scaling without classes?
+\item Does it keep text more legible, as measured with OCR?
+\item How much does the side information (the class and scale of every block) cost? Any gain has to be
+  counted after this cost.
+\item Does decoder-side filtering remove the blocking that per-block quantization can introduce?
+\end{enumerate}
+
+\subsection{Related idea}
+Scaling the quantizer step by block activity is an established idea. Netravali and
+Haskell~\cite{netravali1988digital} describe it, and MPEG-2 Test Model~5 (TM5)~\cite{mpeg2tm5} uses it in
+video coding. The proposal adds a structural class (Flat / EdgeText / Texture) on top of activity and evaluates
+the result on images that contain text. We implement the TM5 formula as a baseline.
+
+%% =====================================================================
+\section{System design}\label{sec:method}
+
+\begin{figure}[!htb]
+\centering
+\begin{tikzpicture}[
+  node distance=4mm and 4mm,
+  box/.style={draw=aicblue, fill=aicgrey, rounded corners=2pt, align=center, font=\footnotesize\sffamily,
+              minimum height=9mm, text width=19mm},
+  sbox/.style={box, fill=white, dashed, text width=22mm},
+  arr/.style={-{Stealth[length=2mm]}, aicblue, thick}]
+\node[box] (rgb) {RGB input};
+\node[box, right=of rgb] (ycc) {YCbCr (BT.601)\\4:2:0 chroma};
+\node[box, right=of ycc] (dct) {$8\times8$ blocks\\DCT-II};
+\node[box, right=of dct] (q) {Per-block\\quantization};
+\node[box, right=of q] (ent) {Zig-zag, DPCM,\\Huffman};
+\node[box, right=of ent] (gu) {\texttt{.gu} file};
+\node[sbox, below=6mm of dct] (act) {Activity $A$,\\edge density $E$};
+\node[sbox, right=of act] (cls) {Class + scale\\(side info)};
+\draw[arr] (rgb) -- (ycc); \draw[arr] (ycc) -- (dct); \draw[arr] (dct) -- (q);
+\draw[arr] (q) -- (ent); \draw[arr] (ent) -- (gu);
+\draw[arr] (ycc.south) |- (act.west); \draw[arr] (act) -- (cls); \draw[arr] (cls) -- (q);
+\draw[arr] (cls.east) -| (gu.south);
+\end{tikzpicture}
+\caption{Encoder. The block analysis (dashed) runs on the original luma before quantization. The class and
+scale of every block are written into the file, so the decoder never has to recompute them.}
+\label{fig:pipeline}
+\end{figure}
+
+The encoder and decoder are written from scratch in Python. NumPy and SciPy handle array operations, the DCT
+and filtering, and scikit-image provides the Sobel and Canny operators~\cite{gonzalez_dip}.
+Figure~\ref{fig:pipeline} shows the encoder; the decoder runs the same steps in reverse. The subsections below
+give each stage and the reason for it.
+
+\subsection{Colour conversion and chroma subsampling}
+RGB is converted to YCbCr with the ITU-R BT.601 matrix, the same one JPEG uses. The eye resolves brightness
+detail much better than colour detail, so a quarter of the chroma samples is enough~\cite{gonzalez_dip}. The
+two chroma planes are smoothed with a $3\times3$ Gaussian ($\sigma=1$) to prevent aliasing, and every second
+sample is then kept in each direction (4:2:0). The decoder brings chroma back to full size by bilinear
+interpolation. All adaptive decisions are made on luma, and chroma always uses the fixed JPEG chroma matrix,
+which keeps the comparison focused on one plane.
+
+\subsection{Blocks and transform}
+Each plane is padded to a multiple of 8 by repeating its edge pixels. Zero padding would create an artificial
+edge at the image border, which costs bits and causes ringing; edge replication avoids this. The padded plane
+is cut into $8\times8$ blocks, shifted from $[0,255]$ to $[-128,127]$, and transformed with the orthonormal 2D
+DCT-II. The decoder crops the padding after the inverse DCT. Because the DCT is orthonormal, the squared error
+is the same in the pixel and coefficient domains, a property the bi-level extension
+(Section~\ref{sec:ext}) relies on. The block size stays fixed at 8 so that all the adaptivity sits in the
+quantizer, where it can be measured by itself.
+
+\subsection{Block analysis}
+For every luma block $B$, two features are computed on the \emph{original} pixels, before any quantization.
+The gradient activity $A(B)$ is the mean Sobel gradient magnitude $\sqrt{G_x^2+G_y^2}$ over the 64 pixels, and
+measures how much the block changes. The edge density $E(B)$ is the fraction of the 64 pixels that the Canny
+detector ($\sigma=1$) marks as edges, and measures how much of that change is organised into thin, connected
+edges.
+
+We need both features because activity alone cannot separate text from texture: both have strong gradients.
+Text and line art produce long, thin, connected edges, which Canny keeps. Fine texture produces many weak,
+scattered gradients, and Canny's hysteresis thresholding removes most of them. Among busy blocks, then, a high
+edge density points to text and edges, and a low one to texture.
+
+\subsection{Classification}
+\begin{equation}
+\text{class}(B)=
+\begin{cases}
+\text{Flat} & A(B)\le\tau_A,\\
+\text{EdgeText} & A(B)>\tau_A \text{ and } E(B)\ge\tau_E,\\
+\text{Texture} & \text{otherwise.}
+\end{cases}
+\end{equation}
+The thresholds $\tau_A$ and $\tau_E$ are fixed numbers, set once on calibration images
+(Section~\ref{sec:calib}) and not per image. We kept the rule simple on purpose, so that its effect on the
+bitrate can be traced back to one or two numbers.
+
+\subsection{Quantization}
+\paragraph{Base matrix.} We start from the JPEG luminance and chrominance tables (Annex~K of the
+standard~\cite{itu1992t81}) and scale them with the usual IJG quality rule: for quality $q$,
+$s_q = 5000/q$ if $q<50$ and $s_q = 200-2q$ otherwise, and each entry becomes
+$\lfloor(\text{base}\cdot s_q+50)/100\rfloor$, clipped to $[1,255]$. At $q=50$ the tables are unchanged.
+The fixed baseline uses this matrix, $Q$, for every block.
+
+\paragraph{Per-block scale.} Each luma block multiplies $Q$ by a scale $s(B)$, computed from the block's
+activity relative to the mean activity $\bar A$ of the image:
+\begin{equation}
+  s(B) = \frac{A(B)+\bar A}{2\bar A}.
+  \label{eq:inverse}
+\end{equation}
+A block with no activity gets $s=0.5$ (finer steps), a block of average activity gets $s=1$, and busier blocks
+get $s>1$ (coarser steps).
+
+\paragraph{Deviation from the proposal.} The proposal's text says that low-activity blocks should get scales
+below 1, but the formula printed in it, $s=2\bar A/(A+\bar A)$, gives $s=2$ at $A=0$, which is the opposite.
+We followed the text and use the reciprocal (Eq.~\ref{eq:inverse}, called ``inverse''). The printed formula is
+kept as an ablation called ``literal'', so both readings are measured. The TM5 formula,
+$(2A+\bar A)/(A+2\bar A)$, is a third variant.
+
+\paragraph{Class rules.} The class then limits how the scale is applied:
+\begin{itemize}[leftmargin=1.4em]
+\item Flat blocks have their scale capped at 1, so they are never quantized more coarsely than in the
+  baseline. This protects them against blocking.
+\item In EdgeText blocks only the low and mid frequencies (zig-zag positions 0 to 27, i.e.\ $u+v\le6$) are
+  scaled. The high frequencies keep the unscaled matrix $Q$, so the coefficients that describe sharp edges are
+  never coarser than in the baseline.
+\item Texture blocks have the whole matrix scaled, since texture hides the error.
+\end{itemize}
+The ``activity-only'' baseline applies Eq.~\ref{eq:inverse} to the whole matrix of every block and uses no
+classes, so comparing it with the adaptive method isolates the effect of the classes.
+
+\paragraph{Side information.} The decoder needs each block's matrix, so for every luma block the encoder sends
+the class (2 bits) and the scale. Scales are clipped to $[0.5,4]$ and rounded to the nearest of 16 values
+spaced evenly on a logarithmic scale, which gives a 4-bit index. The spacing is logarithmic because the scale
+acts multiplicatively, and equal ratios should get equal resolution. The total is 6 bits per block, and every
+bitrate we report includes it.
+
+\subsection{Entropy coding and file format}
+The quantized coefficients are coded exactly as in baseline JPEG: zig-zag scan, the DC coefficient coded as the
+difference from the previous block's DC, AC coefficients as (run of zeros, size) symbols, and the standard
+Annex~K Huffman tables. Every configuration uses these tables and this coder, so any difference between
+configurations comes from quantization, side information or post-filtering, and none from a better entropy
+coder.
+
+A baseline JPEG file cannot carry a different quantization matrix for each block, so everything is written
+into a custom container, \texttt{.gu}: a 28-byte header (dimensions, colour layout, quality, mode, and the
+codec parameters the decoder needs), the side information, and the three coded planes. A \texttt{.gu} file is
+therefore \emph{not} a JPEG file. Its size can be compared with our other configurations but not
+byte-for-byte with a \texttt{.jpg}, so Pillow's libjpeg appears only as a reference line.
+
+\subsection{Decoder post-filters}
+Two optional filters run after decoding. They are turned on or off at decode time and are not stored in the
+file, so the same file can be decoded both ways and the effect of the filters measured directly.
+\begin{itemize}[leftmargin=1.4em]
+\item The deblocking filter follows H.264~\cite{wiki_deblocking}. At each $8\times8$ boundary with pixels
+  $p_1\,p_0\,|\,q_0\,q_1$, it smooths the boundary only if $|p_0-q_0|<\alpha$, meaning the step is small and
+  probably an artifact rather than a real edge, and if $|p_1-p_0|<\beta$ and $|q_1-q_0|<\beta$, meaning both
+  sides are locally smooth. The correction $\delta=\big(4(q_0-p_0)+(p_1-q_1)\big)/8$ is added to $p_0$ and
+  subtracted from $q_0$ (half of it for $p_1,q_1$), which turns the step into a ramp. Real edges exceed
+  $\alpha$ and are left alone.
+\item The bilateral filter~\cite{tomasi1998bilateral,opencv_bilateral} is applied \emph{only to pixels of
+  Texture blocks}; the decoder knows the classes from the side information. It averages neighbours weighted
+  by both distance and intensity difference, so it smooths quantization noise without crossing edges. Flat and
+  EdgeText blocks are left unfiltered so that text does not blur.
+\end{itemize}
+
+%% =====================================================================
+\section{Extensions}\label{sec:ext}
+We added the four extensions below after the first measurements, each aimed at a specific problem those
+measurements showed. Each is a separate switch and is measured as its own configuration.
+
+\paragraph{E1: Rate control.} The adaptive scales change the bitrate, so comparing methods at the same
+quality setting $q$ is unfair: one method may simply use more bits. With rate control the encoder is given a
+target bitrate instead, and it binary-searches $q\in[1,100]$ for the highest setting whose \emph{total} size
+(header, side information and payload) is at or below the target. All ``matched bitrate'' results use this.
+
+\paragraph{E2: Context-coded side information.} Raw side information costs 6 bits per block, which is a large
+share of the file at low rates. Neighbouring blocks usually share a class and have similar scales, so the side
+information is predictable. E2 codes it with an adaptive arithmetic coder. The class is coded with the classes
+of the left and top neighbours as context (9 contexts), and the scale index as its difference from the median
+of the left, top and top-left indices. The class has only three symbols, and a Huffman code cannot spend less
+than 1 bit per symbol, so we used arithmetic coding. The encoder computes both raw and context-coded side
+information and keeps the smaller, so E2 is never worse than raw.
+
+\paragraph{E3: Direction-aware EdgeText mask.} An edge that is mostly horizontal needs only the vertical
+frequencies of the DCT, and the reverse holds for a vertical edge. A per-block structure tensor
+$J=\sum\begin{psmallmatrix} G_x^2 & G_xG_y\\ G_xG_y & G_y^2\end{psmallmatrix}$ gives the dominant direction and
+a coherence, which says how strongly that direction dominates. Coherent EdgeText blocks are labelled
+horizontal or vertical, and only the matching DCT rows or columns of the high band keep the unscaled matrix;
+the rest of the high band is scaled like the low band. This costs two extra side-information bits per EdgeText
+block.
+
+\paragraph{E4: Bi-level text blocks.} Inside a block, a text stroke is close to a two-level signal (ink and
+paper). The DCT represents such a step poorly: its energy spreads over all 64 coefficients, and quantizing them
+produces ringing. E4 lets an EdgeText block be stored instead as two grey levels and an $8\times8$ binary mask.
+
+The two levels come from 2-means clustering of the block's pixels: the threshold sits halfway between the
+levels, each level is the mean of the pixels on its side, and the loop runs for 4 iterations. The mask is coded
+with the arithmetic coder, with each pixel's probability conditioned on 10 already-decoded neighbouring
+pixels, including pixels across block boundaries. Text masks are very regular, so most pixels cost much less
+than one bit.
+
+A block switches to bi-level only if that lowers $\text{SSE}+\lambda R$ (squared error plus $\lambda$ times
+bits) compared with normal DCT coding. $\lambda$ is tied to the quantizer step,
+$\lambda=m\cdot\frac{\ln2}{6}\cdot\operatorname{median}(Q)^2$, which follows from the error-rate slope of a
+uniform quantizer ($D=Q^2/12$); the multiplier $m$ is calibrated. A class gate allows only EdgeText blocks to
+switch. A variant without the gate (``\_all'') lets every block try, to test whether the classifier helps here.
+
+%% =====================================================================
+\section{Calibration}\label{sec:calib}
+All thresholds and filter parameters were chosen on a separate calibration set (6 Kodak photos and 4 synthetic
+text images) and then frozen. No test image was used to choose any parameter.
+\begin{itemize}[leftmargin=1.4em]
+\item The Flat threshold $\tau_A$ comes from Otsu's method~\cite{otsu1979threshold,opencv_threshold} applied to
+  the histogram of $\log(1+A)$ over all calibration blocks. Otsu picks the threshold that best separates a
+  two-mode histogram, which suits the split between flat and busy blocks and needs no hand labels. We take the
+  log because activity is strongly skewed, with many near-zero blocks and a long tail.
+\item The EdgeText threshold $\tau_E$ comes from Otsu on the edge density of the non-flat blocks only, since
+  among busy blocks the question is whether the content is edges or texture.
+\item The coherence threshold for E3 comes from Otsu on the coherence of EdgeText blocks.
+\item The filter parameters come from a grid search over $\alpha\in\{10,20,40,60,80\}$,
+  $\beta\in\{4,6,8,12\}$ and bilateral $\sigma_r\in\{10,\dots,90\}$, keeping the values with the highest mean
+  luma PSNR on the calibration images at qualities 20, 40 and 60.
+\item The bi-level multiplier $m$ (E4) comes from a grid search over $\{0.05,0.1,0.25,0.5,1,2\}$, keeping the
+  value with the lowest median BD-rate against the fixed baseline on the calibration images.
+\end{itemize}
+
+\begin{table}[!htb]
+\centering\small
+\caption{Calibrated parameters.}
+\label{tab:calib}
+\begin{tabular}{@{}llr@{}}
+\toprule
+Parameter & Method & Value \\
+\midrule
+$\tau_A$ (Flat threshold) & Otsu on $\log(1+A)$, all 49\,152 calibration blocks & 38.87 \\
+$\tau_E$ (EdgeText threshold) & Otsu on $E$, non-flat blocks & 0.219 \\
+Coherence threshold (E3) & Otsu on coherence, EdgeText blocks & 0.535 \\
+Deblocking $\alpha$, $\beta$ & Grid search, max.\ mean Y-PSNR & 40, 6 \\
+Bilateral $\sigma_r$ & Grid search, max.\ mean Y-PSNR & 30 \\
+Bi-level multiplier $m$ & Grid search, min.\ median BD-rate & 0.1 \\
+\bottomrule
+\end{tabular}
+
+\smallskip
+\footnotesize On the calibration images the chosen filters raise mean Y-PSNR by only 0.04\,dB (deblocking) and
+0.28\,dB (bilateral). Every chosen value lies inside its grid, not on an edge.
+
+\end{table}
+
+%% =====================================================================
+\section{Experimental setup}\label{sec:setup}
+\subsection{Data}
+The images are split once into a calibration part, used only to set parameters, and a test part, used for
+every result. The split was fixed before any result was computed.
+
+\begin{table}[!htb]
+\centering\small
+\caption{Image sets.}
+\label{tab:data}
+\begin{tabular}{@{}p{0.17\linewidth}p{0.5\linewidth}cc@{}}
+\toprule
+Category & Source and why we use it & Calib. & Test \\
+\midrule
+Photo & Kodak Lossless True Colour suite~\cite{kodak}, $768\times512$: the standard photo set for compression,
+  and the control case where activity masking is expected to help. & 6 & 18 \\
+Synthetic text & Generated sentences, font size 6 to 16\,px, on white and on textured paper, with the exact
+  text saved alongside. Exact ground truth lets OCR measure legibility, and the font sizes show where text
+  breaks. & 4 & 16 \\
+Synthetic documents & Generated pages ($640\times800$): 6 fonts, 11 to 22\,px body text, headings, and lines
+  with prices, dates and IDs. The layout is more realistic than single sentences, and the text is still
+  exact. & 2 & 8 \\
+Real scans & FUNSD~\cite{jaume2019funsd}: scanned business forms. & 6 & 50 \\
+Real mixed pages & DocLayNet~\cite{pfitzmann2022doclaynet}: document pages containing both text and
+  pictures, with human-drawn text and picture regions. & 6 & 30 \\
+Real screenshots & ScreenSpot-v2~\cite{screenspotv2}: phone, web and desktop screenshots. & 6 & 30 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The three real sets are used only for testing, with all parameters frozen from the Kodak and synthetic-text
+calibration, to check whether the findings carry over to real content.
+
+\subsection{Configurations}
+All configurations use the same codec and differ only in the switches listed in Table~\ref{tab:configs}.
+
+\begin{table}[!htb]
+\centering\small
+\caption{Compared configurations and what each comparison isolates.}
+\label{tab:configs}
+\begin{tabular}{@{}lp{0.62\linewidth}@{}}
+\toprule
+Configuration & Description \\
+\midrule
+fixed & Baseline: one matrix for every block, no side information. \\
+activity-only & Eq.~\ref{eq:inverse} on the whole matrix, no classes. Compared with adaptive, it isolates the
+  effect of the classes. \\
+TM5 & Activity-only with the TM5 formula (prior work). \\
+literal & Adaptive with the proposal's printed formula. \\
+adaptive & The proposed method (classes + Eq.~\ref{eq:inverse}), no filters. \\
+adaptive + filters & The proposed method with deblocking and Texture-only bilateral filtering. \\
++ context & Adaptive + E2. \quad + directional: adaptive + E2 + E3. \\
+fixed + deblocking & Deblocking on fixed streams, to test whether the filter gain is specific to adaptive
+  coding. \\
+fixed + bi-level & Fixed matrix + E4 (EdgeText blocks only). \quad bi-level (all): E4 without the class gate. \\
+4:4:4 variants & fixed and adaptive without chroma subsampling. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{How we compare}
+\paragraph{Sweeps.} Every image is coded at quality $10,20,\dots,90$ to give rate-distortion curves. With rate
+control, every image is also coded at target bitrates from 0.25 to 3\,bpp, for comparisons at equal file size
+and for OCR.
+
+\paragraph{Metrics.} Bitrate is the \emph{total} file size in bits per pixel, side information included.
+\begin{itemize}[leftmargin=1.4em]
+\item Luma PSNR (Y-PSNR) is the main quality measure, because only luma is adapted.
+\item SSIM~\cite{wang2004ssim} measures preserved structure. MS-SSIM and the gradient-based GMSD are reported as
+  checks.
+\item The blocking ratio is the mean intensity step across $8\times8$ boundaries divided by the mean step
+  elsewhere, so 1 means no blocking. Because it is a ratio, blurring the whole image cannot lower it.
+\item Ringing is the mean error within 1 to 3 pixels of the edges of the original.
+\item Region-wise PSNR and bits are the PSNR and the coded bits inside the Flat, EdgeText and Texture blocks.
+  They use one class map computed from the original, so every configuration is scored on the same pixels.
+\item For OCR, Tesseract~5~\cite{tesseract} reads each decoded text image (enlarged $3\times$), and the
+  character error rate (CER) is computed against the true text. A font size counts as \emph{legible} when the
+  CER is at most 10\% for that size and every larger size. We use 10\% instead of a stricter threshold because
+  OCR already makes some errors at the smallest sizes on the uncompressed images.
+\end{itemize}
+
+\paragraph{Summary statistic.} Rate-distortion curves are summarised by the Bj{\o}ntegaard
+BD-rate~\cite{bjontegaard2001bd}, the average percentage change in bitrate needed to reach the same quality as
+the baseline. A negative value means fewer bits, which is better. We compute it \emph{for each image
+separately}, so that one easy image cannot dominate an average, and report the median over images, a bootstrap
+95\% confidence interval, the number of images on which the method is better (``wins''), and a Wilcoxon
+signed-rank $p$-value.
+
+
+%% =====================================================================
+\section{Results}\label{sec:results}
+\subsection{Does adaptive quantization save bits?}
+Table~\ref{tab:bd} gives the BD-rate of every configuration against the fixed baseline, and
+Figure~\ref{fig:rd} shows the curves.
+
+\begin{table}[!htb]
+\centering\small
+\caption{BD-rate against fixed quantization, Y-PSNR (median over images, 95\% CI, wins). Positive = more bits
+for the same quality = worse. Photo: 18 images; text: 16.}
+\label{tab:bd}
+\begin{tabular}{@{}lrcrrcr@{}}
+\toprule
+& \multicolumn{3}{c}{Photo} & \multicolumn{3}{c}{Synthetic text} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Configuration & BD-rate & 95\% CI & wins & BD-rate & 95\% CI & wins \\
+\midrule
+activity-only        & +38.5\% & [34.4, 49.4] & 0 & +9.0\% & [7.8, 10.4] & 0 \\
+TM5                  & +25.3\% & [22.5, 30.0] & 0 & +7.4\% & [6.7, 8.3] & 0 \\
+literal              & +12.2\% & [10.5, 13.0] & 0 & +6.8\% & [5.8, 8.4] & 0 \\
+\textbf{adaptive}    & \textbf{+29.7\%} & [24.5, 38.6] & 0 & \textbf{+4.7\%} & [4.2, 5.2] & 0 \\
+adaptive + filters   & +36.8\% & [29.0, 42.6] & 0 & +0.4\% & [$-$0.5, 0.9] & 6 \\
++ context (E2)       & +23.3\% & [19.0, 31.8] & 0 & +2.2\% & [1.9, 3.0] & 1 \\
++ context + directional (E3) & +24.9\% & [22.7, 34.5] & 0 & +4.1\% & [3.1, 4.6] & 0 \\
++ context + directional + filters & +31.7\% & [25.7, 36.1] & 0 & $-$0.7\% & [$-$1.3, 0.4] & 9 \\
+literal + context    & +5.1\% & [4.2, 5.7] & 0 & +4.6\% & [3.3, 6.4] & 0 \\
+fixed + deblocking   & +0.2\% & [$-$0.5, 0.4] & 8 & $-$0.1\% & [$-$0.2, $-$0.1] & 15 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=\linewidth]{rd_y_psnr_proposal.png}
+\caption{Luma PSNR against total bitrate, averaged over the test images. The fixed baseline (black) is above
+every adaptive variant on photos; on text the curves nearly coincide.}
+\label{fig:rd}
+\end{figure}
+
+\begin{itemize}[leftmargin=1.4em]
+\item On photos, every adaptive variant needs more bits than the fixed matrix, on all 18 images
+  ($p=7.6\times10^{-6}$). The proposed method needs 29.7\% more. SSIM and MS-SSIM rank the methods the same
+  way (adaptive is +17.9\% on SSIM, for example).
+\item On text the proposed method is also worse, at +4.7\%, but by much less. With the decoder filters it is
+  level with fixed (+0.4\%, $p=0.63$), and on SSIM it is better: $-$7.0\% with filters and $-$9.4\% with all
+  extensions and filters, on 16 of 16 images.
+\item The classes help compared with activity alone. Adaptive beats activity-only on photos (+29.7\% against
+  +38.5\%) and on text (+4.7\% against +9.0\%), so the class rules recover part of the loss, though not all of
+  it.
+\item At an equal bitrate of 0.5\,bpp on photos, the fixed baseline reaches 31.69\,dB and SSIM 0.844, the
+  adaptive method 29.68\,dB and 0.817, and adaptive + context 30.16\,dB and 0.831.
+\end{itemize}
+
+\subsection{Where the bits go}
+Figure~\ref{fig:bits} and Table~\ref{tab:alloc} break the bitrate down by block class at 0.5\,bpp.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=\linewidth]{bit_allocation_0p5.png}
+\caption{Bits spent on each block class at 0.5\,bpp (classes from one shared map of the original).}
+\label{fig:bits}
+\end{figure}
+
+\begin{table}[!htb]
+\centering\small
+\caption{Photos at 0.5\,bpp: bits and PSNR inside each class (means over 18 images).}
+\label{tab:alloc}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+& EdgeText bits & EdgeText PSNR & Flat bits & Flat PSNR & Side info \\
+\midrule
+fixed    & 0.200 bpp & 28.07 dB & 0.101 bpp & 37.75 dB & 0 \\
+adaptive & 0.134 bpp & 25.56 dB & 0.110 bpp & 38.02 dB & 0.094 bpp (19\% of the file) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The breakdown shows three effects:
+\begin{enumerate}[leftmargin=1.6em]
+\item Edge blocks are busy blocks. Their activity is high, so Eq.~\ref{eq:inverse} gives them $s>1$, which
+  means coarser low and mid frequencies. Leaving their high frequencies unscaled does not make up for this:
+  they get a third fewer bits and lose 2.5\,dB.
+\item The bits saved there go to flat blocks, where they buy little (+0.3\,dB).
+\item The side information is expensive. At 6 bits per block it costs 0.094\,bpp, which is 19\% of a
+  0.5\,bpp file and 28\% of the file at quality 10 (Figure~\ref{fig:overhead}).
+\end{enumerate}
+
+\paragraph{What if side information were free?} Removing the side-information bits from the rate (an oracle,
+not a real coder) shows whether the bit \emph{allocation} itself is good. The adaptive method is still 15.1\%
+worse on photos, so its allocation is worse than uniform quantization. The proposal's printed (``literal'')
+formula, which gives busy blocks \emph{finer} steps, comes out at +0.1\% [$-$0.8, 0.6], level with fixed. Its
+allocation is as good as uniform, and it loses only because of the side information.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.75\linewidth]{side_info_overhead.png}
+\caption{Share of the file taken by side information, raw (6 bits per block) and context-coded (E2).}
+\label{fig:overhead}
+\end{figure}
+
+\subsection{Extensions E1 to E3}
+Against the plain adaptive method (BD-rate, Y-PSNR):
+\begin{itemize}[leftmargin=1.4em]
+\item Context coding (E2) helps on every image: $-$5.8\% on photos (18/18) and $-$2.3\% on text (16/16). It
+  almost halves the side information on photos, from 0.094 to 0.051\,bpp.
+\item The directional mask (E3) gives back part of that gain. Against adaptive it is $-$3.9\% on photos and
+  $-$1.1\% on text. On text the EdgeText-region PSNR does not improve (8 of 16 images, $p=0.27$), because the 2
+  extra bits per EdgeText block cost more than the high frequencies the mask saves.
+\item Rate control (E1) reached every requested bitrate from below: all matched-bitrate rows lie at or under
+  the target.
+\end{itemize}
+
+\subsection{Decoder filters}
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=\linewidth]{filter_effect.png}
+\caption{Effect of the decoder filters (adaptive vs.\ adaptive + filters) on PSNR, blocking and ringing.}
+\label{fig:filters}
+\end{figure}
+\begin{itemize}[leftmargin=1.4em]
+\item Deblocking works at low rates. On photos the blocking ratio falls from 11.9 to 4.1 at 0.25\,bpp and from
+  1.99 to 1.43 at 0.5\,bpp, and Y-PSNR rises by 0.35 and 0.32\,dB.
+\item At high rates the filters hurt photos. At 2\,bpp Y-PSNR drops from 39.01 to 37.46\,dB, mostly in Texture
+  blocks (37.3 to 34.3\,dB). The bilateral filter's $\sigma_r$ was calibrated at qualities 20 to 60, and once
+  the quantization noise is small the filter smooths real texture.
+\item On text the filters help at every rate (ringing at 1.5\,bpp goes from 14.05 to 12.98), which is why
+  adaptive + filters reaches the fixed baseline on text.
+\item As a fairness check, we ran deblocking alone on \emph{fixed} streams. It changes Y-PSNR by at most 0.2\%
+  but improves photo SSIM by 1.6\% (16/18). The text gain of the filtered adaptive method therefore comes mainly
+  from the Texture-only bilateral filter, which needs the class map; this filter is the one place where the
+  classes clearly help.
+\end{itemize}
+
+\subsection{Text legibility}
+On the uncompressed images, OCR reads text down to 7\,px on both backgrounds (mean CER 0.044).
+
+\begin{table}[!htb]
+\centering\small
+\caption{Synthetic text at equal bitrate (16 images each): smallest legible font (white / textured
+background) and mean CER.}
+\label{tab:ocr}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+& \multicolumn{2}{c}{1.0 bpp} & \multicolumn{2}{c}{1.5 bpp} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Configuration & smallest legible & mean CER & smallest legible & mean CER \\
+\midrule
+fixed              & 12 / 12 px & 0.313 & 9 / 9 px & 0.168 \\
+adaptive           & 12 / 12 px & 0.387 & 9 / 10 px & 0.191 \\
+adaptive + filters & 12 / 12 px & 0.392 & 9 / 10 px & 0.190 \\
++ context          & 12 / 12 px & 0.365 & 9 / 9 px & 0.176 \\
+\textbf{fixed + bi-level} & \textbf{9 / 9 px} & \textbf{0.142} & 9 / 9 px & \textbf{0.099} \\
+bi-level (all blocks) & 9 / 9 px & 0.099 & 9 / 9 px & 0.081 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+At equal bitrate the adaptive method is no more legible than fixed. Its smallest legible font is the same or
+larger, and its CER is higher (Table~\ref{tab:ocr}). The EdgeText rule does not protect text at a fixed budget,
+for the reason found above: text blocks lose low- and mid-frequency bits.
+
+\subsection{Bi-level text blocks (E4)}
+\begin{table}[!htb]
+\centering\small
+\caption{BD-rate of bi-level coding against fixed (median, wins). Negative = better.}
+\label{tab:bilevel}
+\begin{tabular}{@{}llrrrr@{}}
+\toprule
+Configuration & Category & Y-PSNR & SSIM & MS-SSIM & GMSD \\
+\midrule
+fixed + bi-level & text  & \textbf{$-$12.1\%} (16/16) & $-$24.4\% (16/16) & $-$19.7\% (16/16) & $-$19.8\% (15/16) \\
+fixed + bi-level & photo & $-$0.2\% (12/18) & +0.2\% (4/18) & +1.2\% (0/18) & +4.0\% (0/18) \\
+bi-level (all blocks) & text  & $-$17.6\% (16/16) & $-$38.7\% (16/16) & $-$37.2\% (16/16) & $-$32.4\% (16/16) \\
+bi-level (all blocks) & photo & $-$1.4\% (18/18) & $-$2.5\% (17/18) & +0.4\% (7/18) & +8.7\% (0/18) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{itemize}[leftmargin=1.4em]
+\item On text, bi-level coding is a clear gain: $-$12.1\% on Y-PSNR and $-$24.4\% on SSIM, better on all 16
+  images ($p=3.1\times10^{-5}$). At 1\,bpp it raises Y-PSNR from 20.17 to 23.63\,dB, cuts ringing from 17.4 to
+  11.5, more than halves the CER (0.313 to 0.142), and makes 9\,px text legible instead of 12\,px.
+\item On photos it is neutral on PSNR ($-$0.2\%) and slightly worse on gradient-based measures (GMSD +4.0\%),
+  because a two-level block turns a soft edge into a hard one.
+\item The mode switches itself off when it does not help. The share of text blocks coded bi-level falls from
+  40\% at 1\,bpp to 14\% at 2\,bpp and 2\% at 3\,bpp. On photos it is 3.5\% at 0.5\,bpp and below 0.2\% from
+  2\,bpp upward.
+\item The class gate is too strict. Letting every block choose (``all blocks'') is better on every text
+  measure and on photo PSNR and SSIM, at the cost of photo GMSD (+8.7\%) and a slower encoder. We keep the
+  gated version as the main configuration because that choice was fixed before we saw any test results.
+\item Bi-level coding also works on top of the adaptive method: $-$11.4\% on text against adaptive + context.
+\end{itemize}
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=\linewidth]{legibility_bilevel.png}
+\caption{Smallest legible font size against bitrate, with and without bi-level blocks.}
+\label{fig:legib}
+\end{figure}
+
+\subsection{Synthetic documents and 4:4:4}
+\paragraph{Synthetic documents.} The 8 generated test pages (several fonts, 11--22\,px text, headings and lines
+of numbers) were coded with the same frozen parameters. Uncompressed, OCR reads them almost perfectly (CER
+0--0.13\%). With 8 images, 8 wins out of 8 is the strongest possible result ($p=0.0078$).
+
+\begin{table}[!htb]
+\centering\small
+\caption{Synthetic documents (8 pages): BD-rate against fixed, and OCR character error rate at equal bitrate.}
+\label{tab:docs}
+\begin{tabular}{@{}lrrcc@{}}
+\toprule
+Configuration & Y-PSNR & SSIM & CER at 0.5 bpp & CER at 1 bpp \\
+\midrule
+fixed & -- & -- & 5.3\% & 0.26\% \\
+adaptive & +8.9\% (0/8) & +7.8\% (0/8) & 18.2\% & 0.57\% \\
+adaptive + context & +4.7\% (0/8) & +2.9\% (0/8) & 12.2\% & 0.34\% \\
+fixed + bi-level & $-$6.7\% (8/8) & $-$19.5\% (8/8) & 0.83\% & 0.12\% \\
+bi-level (all blocks) & $-$16.2\% (8/8) & $-$25.3\% (8/8) & 0.17\% & 0.06\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The document pages confirm the synthetic-text results: adaptive quantization costs bits and makes OCR worse
+(at 0.5\,bpp the CER rises from 5.3\% to 18.2\%), while bi-level blocks save bits and bring the CER at
+0.5\,bpp down to 0.83\%. At 1.5\,bpp (the highest rate tested on documents) every configuration is read almost
+perfectly (CER below 0.1\%).
+
+\paragraph{4:4:4 ablation.} Coding chroma at full resolution (no subsampling) and comparing adaptive with
+fixed under the same setting gives +25.8\% on photos and +8.2\% on documents (Y-PSNR BD-rate, 0 wins in
+both), close to the 4:2:0 values (+29.7\% and +8.9\%). So the negative result does not depend on chroma
+subsampling. Subsampling itself is justified: fixed 4:4:4 needs 22.9\% more bits than fixed 4:2:0 for the same
+luma PSNR on photos, because the extra chroma samples cost bits.
+
+\subsection{Real images: scans, mixed pages, screenshots}
+All parameters were frozen from the Kodak and synthetic-text calibration; none was tuned on these images.
+Table~\ref{tab:real} gives the BD-rate against fixed, and Figure~\ref{fig:real} the curves.
+
+\begin{table}[!htb]
+\centering\small
+\caption{Real images: BD-rate against fixed (median, wins). Negative = better. Scans: 50 images; mixed pages and
+screenshots: 30 each.}
+\label{tab:real}
+\begin{tabular}{@{}llrrr@{}}
+\toprule
+Configuration & Metric & Scans & Mixed pages & Screenshots \\
+\midrule
+adaptive + context & Y-PSNR & +3.2\% (0/50) & +8.5\% (1/30) & +14.6\% (0/30) \\
+                   & SSIM   & +7.8\% (0/50) & +7.6\% (0/30) & +7.8\% (1/30) \\
+\addlinespace
+fixed + bi-level   & Y-PSNR & $-$1.6\% (50/50) & $-$1.2\% (29/30) & $-$2.7\% (28/30) \\
+                   & SSIM   & $-$6.4\% (50/50) & $-$4.6\% (30/30) & $-$4.8\% (28/30) \\
+\addlinespace
+bi-level (all blocks) & Y-PSNR & $-$6.3\% (50/50) & $-$5.3\% (30/30) & $-$12.5\% (28/30) \\
+                      & SSIM   & $-$22.1\% (50/50) & $-$18.7\% (30/30) & $-$25.0\% (28/30) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=\linewidth]{real_rd_y_psnr_bilevel.png}
+\caption{Real images: luma PSNR against total bitrate. The bi-level variants (blue) lie above the fixed
+baseline, the adaptive variants (green) below it.}
+\label{fig:real}
+\end{figure}
+
+\begin{itemize}[leftmargin=1.4em]
+\item \textbf{The adaptive method is worse than fixed on all three real sets} (+3.2\% to +14.6\% on Y-PSNR,
+  better on only 1 of 110 images), so the main negative result is not an artefact of the photo and synthetic sets.
+\item \textbf{Bi-level blocks help on real images too}, on 107 of 110 images, but the gated version gains only
+  1--3\%. Without the gate the gain is 5--13\% on Y-PSNR and 19--25\% on SSIM. On real pages the EdgeText
+  classifier, calibrated on photos and clean synthetic text, misses many text blocks.
+\item \textbf{Pictures are not sacrificed.} Using the human-annotated regions of the mixed pages, the ungated
+  bi-level mode also improves the picture regions ($-$6.1\%, 29/30 images), not only the text regions
+  ($-$4.8\%). At 0.5\,bpp, text-region PSNR is 26.10\,dB for fixed, 26.36\,dB with gated and 26.95\,dB with
+  ungated bi-level coding, while the adaptive method drops to 24.30\,dB.
+\end{itemize}
+
+\subsection{Visual examples}
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.7\linewidth]{classmap_photo_kodim14.png}
+\caption{Block classes on a test photo (kodim14): Flat 23\%, EdgeText 44\%, Texture 33\%. Sky-like water is
+Flat, and the boat outline and the lettering are EdgeText. Much of the turbulent water is also labelled
+EdgeText, because its foam creates many Canny edges.}
+\label{fig:classmap}
+\end{figure}
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=\linewidth]{crops_photo_kodim14_edge_text_0p5bpp.png}
+\caption{EdgeText crop of kodim14 at 0.5\,bpp for each configuration. The adaptive reconstructions are
+blockier around edges than the fixed baseline, which matches the 2.5\,dB EdgeText-region loss.}
+\label{fig:cropphoto}
+\end{figure}
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=\linewidth]{crops_bilevel_text_synthetic_text_white_10px_1p5bpp.png}
+\caption{10\,px text at about 1.5\,bpp. With bi-level blocks the strokes are clean and the paper has no
+ringing noise. The freed bits also let rate control pick a higher quality for the remaining blocks ($q=38$
+instead of 22).}
+\label{fig:croptext}
+\end{figure}
+
+\subsection{Classifier stability}
+Class proportions on text are similar between calibration and test images (EdgeText 38\% against 44\%). On
+photos they differ: the calibration photos have 45\% EdgeText and 30\% Flat blocks, and the test photos 26\% and
+51\%. The six calibration photos were picked to contain edges and texture, so they over-represent both.
+
+
+\paragraph{Threshold sensitivity.} To check that the negative result does not come from badly chosen
+thresholds, we multiplied each threshold of the ``+ context + directional'' configuration by 0.5, 0.75, 1.25
+and 1.5, one at a time, and recomputed its BD-rate against fixed (qualities 20 to 80). No setting brings it
+below the fixed baseline. On the test photos the BD-rate stays between +24.9\% and +28.1\%, and on test text
+between +2.2\% and +5.5\%. The Flat threshold barely matters. A lower EdgeText threshold, or a higher coherence
+threshold (fewer directional blocks), helps slightly, which agrees with the E3 result.
+
+
+%% =====================================================================
+\section{Discussion}\label{sec:discussion}
+\paragraph{Why the main idea does not work here.} The adaptive rule spends fewer bits where the error is
+measured most (edges) and more where the image is already easy (flat areas). Classical quantization theory
+predicts this outcome. For squared-error measures a uniform step size across blocks is close to optimal, so
+moving bits away from busy blocks lowers PSNR. Activity masking, the idea behind the rule, is a perceptual
+effect, and none of the objective measures we used (PSNR, SSIM, MS-SSIM, GMSD, OCR) gives credit for it. The
+side information then adds a fixed cost on top.
+
+\paragraph{What did help.}
+\begin{itemize}[leftmargin=1.4em]
+\item Coding the side information with context halved its cost (E2), and this helps any per-block scheme.
+\item The Texture-only bilateral filter, which needs the class map, is the one place where the classes clearly
+  pay off. It brings the adaptive method level with fixed on text PSNR and ahead of it on text SSIM.
+\item The real gain came from changing \emph{how} a text block is represented, rather than how finely it is
+  quantized. The bi-level mode saves 12\% of the bits on text and halves the OCR error rate at 1\,bpp, and in
+  this mode the block analysis decides the representation.
+\end{itemize}
+
+\paragraph{When does adaptivity help?} On our data, activity or class scaling alone never helps on an
+objective measure. The printed formula would help only if side information were free. Context coding always
+helps. Bi-level blocks help on text and leave photo PSNR unchanged.
+
+
+\section{Limitations and open items}\label{sec:limits}
+\begin{itemize}[leftmargin=1.4em]
+\item All quality measures are objective (PSNR, SSIM, MS-SSIM, GMSD, OCR). A perceptual benefit of activity
+  masking, if there is one, would need a viewer study, which was not part of this project.
+\item OCR legibility is measured on synthetic text only, not on the real scans or screenshots.
+\item Only luma is adapted. Chroma always uses the fixed matrix, and $\bar A$ is computed per image.
+\item The six calibration photos turned out not to be representative of the test photos
+  (Section~\ref{sec:results}).
+\item The \texttt{.gu} container is not a JPEG file, so it is compared only with our own configurations;
+  libjpeg is a reference line, not a baseline.
+\item The Huffman tables are fixed. Per-image optimised tables would help all configurations equally.
+\item The DC difference is taken between \emph{quantized} DC values. When neighbouring blocks use different
+  scales, these values are on different step sizes, so the adaptive modes pay some extra DC bits that the fixed
+  mode does not. Predicting from the reconstructed (dequantized) DC would remove this cost. We did not change
+  the codec, but we measured the effect on the same test images at all nine qualities. For the adaptive method
+  the change would save 1.1\% of the file on average on photos (range 0.2 to 5.3\%) and 0.65\% on text (0.1 to
+  1.7\%); for the fixed mode it changes nothing, as expected. These savings are far smaller than the measured
+  gaps (+29.7\% and +4.7\%), so they do not change the conclusions.
+\item The bilateral $\sigma_r$ is fixed. It should grow with the quantizer step, since the fixed value harms
+  photos above 1\,bpp.
+\item Timing was not measured on an idle machine. Under parallel load, bi-level coding roughly doubled the mean
+  encode time per photo (0.22\,s to 0.43\,s), and the ungated variant nearly doubled it again (0.81\,s).
+\end{itemize}
+
+
+\section{Conclusion}\label{sec:conclusion}
+We built a complete block-DCT codec that classifies each $8\times8$ block as Flat, EdgeText or Texture from its
+Sobel activity and Canny edge density, and scales the block's quantization matrix by class. At equal total
+bitrate, side information included, the proposed class-adaptive quantization does not beat a fixed JPEG-style
+matrix. It needs 29.7\% more bits on photos and 4.7\% more on synthetic text, and it does not make text more
+legible. The bit-allocation measurements show why: edge blocks get coarser steps, the saved bits go to flat
+areas, and the side information costs about a fifth of a 0.5\,bpp file. The class map is still useful in two
+other roles: driving a texture-only decoder filter and, more importantly, choosing a different representation
+for text blocks. Bi-level text blocks reduce the bitrate on text by 12\% (on every test image), halve the OCR
+error rate at 1\,bpp, and leave photo PSNR unchanged.
+The same pattern holds on 110 real scans, mixed pages and screenshots with all parameters frozen: the
+adaptive quantizer loses on every set, and bi-level coding wins on 107 of the 110 images, by 1--3\% as
+calibrated and by 5--13\% when every block may choose.
+
+
+
+%% =====================================================================
+\section{Individual contributions}\label{sec:contrib}
+
+\begin{center}\small
+\begin{tabular}{@{}p{0.15\linewidth}p{0.8\linewidth}@{}}
+\toprule
+Member & Work \\
+\midrule
+Ujjwal Gupta &
+\textbf{Encoder and spatial analysis:} image input, colour conversion and 4:2:0 subsampling, padding and
+block splitting, Sobel activity and Canny edge density, block classification, activity scale and class rules,
+side-information packing, file writer and the encoder pipeline.
+\textbf{Calibration and evaluation:} threshold calibration, OCR evaluation (CER/WER), the experiment runner
+and plots, synthetic document pages, the 4:4:4 ablation, and running the final experiments. \\
+\addlinespace
+Gopal Kataria &
+\textbf{Frequency domain and decoder:} DCT and zig-zag, quantization matrices, Huffman entropy coding, file
+format and parser, reconstruction and chroma upsampling, deblocking and bilateral filters, quality metrics,
+command-line tool.
+\textbf{Extensions and analysis:} rate control, context-coded side information, directional EdgeText mask,
+bi-level text blocks, BD-rate statistics, threshold sensitivity, synthetic text set and dataset
+preparation, interactive demo. \\
+\addlinespace
+Both & Proposal, design decisions (formula deviation, side-information layout, class rules), integration
+of the full pipeline, report. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\todo{Ujjwal and Gopal: confirm this split and who wrote which parts of the report.}
+
+\bibliographystyle{unsrtnat}
+\bibliography{references}
+
+\end{document}

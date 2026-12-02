@@ -14,7 +14,7 @@ matrix?
 | **Bi-level text blocks** (our extension) | **−12.1% on synthetic text**, 16/16 images; photos unchanged (−0.2%) |
 | Bi-level on held-out real scans, mixed pages and screenshots | wins on 107/110 images: −1.2% to −2.7% as configured, −5.3% to −12.5% without the text-class gate |
 
-**Documents:** [report/report.md](report/report.md) (final report) ·
+**Documents:** the course report is kept outside this repository ·
 [DOCS.md](DOCS.md) (CLI, file format, configuration, API) · [plan.md](plan.md) (work plan and deviations) ·
 [TODO.md](TODO.md) (original work split) ·
 [submission release](https://github.com/bropal404/dip-project/releases/tag/v1.0-submission) (archive with data and results)
@@ -120,7 +120,7 @@ Parameters are frozen at the calibration above, and none of these images informe
   0.25–0.5 bpp, against about 40% on synthetic text.
 - OCR legibility is measured on synthetic text only.
 
-Details, confidence intervals and limitations are in the [report](report/report.md) (§6.8 and §6.9).
+Details, confidence intervals and limitations are in the course report (kept outside this repository).
 
 ## Usage
 
@@ -164,7 +164,7 @@ uv run python -m scripts.run_experiments configs/experiment_real.toml --out resu
 - Each output folder holds `results.csv`, `tables/`, `figures/`, `qualitative/` and `manifest.json` (versions and
   image hashes). The tables behind the numbers above are `bd_bilevel_vs_fixed.md`, `bd_bilevel_gate.md`,
   `bilevel_usage.md`, `bd_regions_vs_fixed.md` and `matched_regions.md`.
-- `data/` images and `results/` are git-ignored. The report's figures are copied into `report/figures/`.
+- `data/` images and `results/` are git-ignored. The course report and its figures are kept outside this repository.
 
 **Submission archive.** `uv run python -m scripts.package_release --with-data --with-results` writes
 `dist/dct-codec-release.zip` (about 68 MB with both flags). It is built from an allow-list: code, tests, configs,

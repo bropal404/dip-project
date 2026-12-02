@@ -1,0 +1,106 @@
+\begin{thebibliography}{18}
+\providecommand{\natexlab}[1]{#1}
+\providecommand{\url}[1]{\texttt{#1}}
+\expandafter\ifx\csname urlstyle\endcsname\relax
+  \providecommand{\doi}[1]{doi: #1}\else
+  \providecommand{\doi}{doi: \begingroup \urlstyle{rm}\Url}\fi
+
+\bibitem[{ITU-T}(1992)]{itu1992t81}
+{ITU-T}.
+\newblock Recommendation {T.81}: Digital compression and coding of
+  continuous-tone still images ({JPEG}), 1992.
+
+\bibitem[{Cloudflare Blog}()]{cloudflare_jpeg}
+{Cloudflare Blog}.
+\newblock How {JPEG} works.
+\newblock \url{https://blog.cloudflare.com/how-jpeg-works/}.
+
+\bibitem[{YouTube}()]{youtube_jpeg}
+{YouTube}.
+\newblock {JPEG} image compression -- in depth.
+\newblock \url{https://www.youtube.com/watch?v=Kv1Hiv3ox8I}.
+
+\bibitem[Netravali and Haskell(1988)]{netravali1988digital}
+Arun~N. Netravali and Barry~G. Haskell.
+\newblock \emph{Digital Pictures: Representation and Compression}.
+\newblock Plenum Press, 1988.
+
+\bibitem[{ISO/IEC JTC1/SC29/WG11}(1993)]{mpeg2tm5}
+{ISO/IEC JTC1/SC29/WG11}.
+\newblock {MPEG-2} test model 5 ({TM5}), 1993.
+
+\bibitem[Gonzalez and Woods(2018)]{gonzalez_dip}
+Rafael~C. Gonzalez and Richard~E. Woods.
+\newblock \emph{Digital Image Processing}.
+\newblock Pearson, 4th edition, 2018.
+
+\bibitem[{Wikipedia}()]{wiki_deblocking}
+{Wikipedia}.
+\newblock Deblocking filter.
+\newblock \url{https://en.wikipedia.org/wiki/Deblocking_filter}.
+
+\bibitem[Tomasi and Manduchi(1998)]{tomasi1998bilateral}
+Carlo Tomasi and Roberto Manduchi.
+\newblock Bilateral filtering for gray and color images.
+\newblock In \emph{Proceedings of the IEEE International Conference on Computer
+  Vision}, pages 839--846, 1998.
+
+\bibitem[{OpenCV}()]{opencv_bilateral}
+{OpenCV}.
+\newblock Bilateral filter -- {OpenCV} documentation.
+\newblock \url{https://docs.opencv.org/}.
+
+\bibitem[Otsu(1979)]{otsu1979threshold}
+Nobuyuki Otsu.
+\newblock A threshold selection method from gray-level histograms.
+\newblock \emph{IEEE Transactions on Systems, Man, and Cybernetics}, 9\penalty0
+  (1):\penalty0 62--66, 1979.
+
+\bibitem[{OpenCV}(2025)]{opencv_threshold}
+{OpenCV}.
+\newblock Image thresholding using {OpenCV}.
+\newblock \url{https://opencv.org/image-thresholding-using-opencv/}, 2025.
+
+\bibitem[{Eastman Kodak}()]{kodak}
+{Eastman Kodak}.
+\newblock Kodak lossless true color image suite.
+\newblock \url{https://r0k.us/graphics/kodak/}.
+
+\bibitem[Jaume et~al.(2019)Jaume, Ekenel, and Thiran]{jaume2019funsd}
+Guillaume Jaume, Hazim~Kemal Ekenel, and Jean-Philippe Thiran.
+\newblock {FUNSD}: A dataset for form understanding in noisy scanned documents.
+\newblock In \emph{ICDAR Workshop on Open Services and Tools for Document
+  Analysis}, 2019.
+
+\bibitem[Pfitzmann et~al.(2022)Pfitzmann, Auer, Dolfi, Nassar, and
+  Staar]{pfitzmann2022doclaynet}
+Birgit Pfitzmann, Christoph Auer, Michele Dolfi, Ahmed~S. Nassar, and Peter
+  Staar.
+\newblock {DocLayNet}: A large human-annotated dataset for document-layout
+  segmentation.
+\newblock In \emph{Proceedings of the 28th ACM SIGKDD Conference on Knowledge
+  Discovery and Data Mining}, 2022.
+
+\bibitem[{OS-Copilot}()]{screenspotv2}
+{OS-Copilot}.
+\newblock {ScreenSpot-v2}.
+\newblock \url{https://huggingface.co/datasets/OS-Copilot/ScreenSpot-v2}.
+
+\bibitem[Wang et~al.(2004)Wang, Bovik, Sheikh, and Simoncelli]{wang2004ssim}
+Zhou Wang, Alan~C. Bovik, Hamid~R. Sheikh, and Eero~P. Simoncelli.
+\newblock Image quality assessment: From error visibility to structural
+  similarity.
+\newblock \emph{IEEE Transactions on Image Processing}, 13\penalty0
+  (4):\penalty0 600--612, 2004.
+
+\bibitem[{Tesseract OCR contributors}()]{tesseract}
+{Tesseract OCR contributors}.
+\newblock Tesseract {OCR}.
+\newblock \url{https://github.com/tesseract-ocr/tesseract}.
+
+\bibitem[Bj{\o}ntegaard(2001)]{bjontegaard2001bd}
+Gisle Bj{\o}ntegaard.
+\newblock Calculation of average {PSNR} differences between {RD}-curves.
+\newblock Technical Report VCEG-M33, ITU-T VCEG, 2001.
+
+\end{thebibliography}

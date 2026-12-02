@@ -270,6 +270,23 @@ def _quality_metrics(
     return out
 
 
+ORIGINAL_REFERENCE = "@original"
+
+
+def reference_text(row: dict, rgb: np.ndarray, upscale: int) -> str | None:
+    """
+    Ground-truth text of a manifest row: the contents of its `reference` file, or, when
+    reference is "@original", the OCR of the uncompressed image (so CER then measures drift
+    caused by compression, for real images without transcriptions). None without reference.
+    """
+    ref = row.get("reference")
+    if not ref:
+        return None
+    if ref == ORIGINAL_REFERENCE:
+        return ocr_text(rgb, upscale=upscale) if ocr_available() else None
+    return Path(ref).read_text()
+
+
 def _ocr_metrics(decoded: np.ndarray, reference_text: str | None, upscale: int) -> dict:
     if reference_text is None or not ocr_available():
         return {"cer": None, "wer": None}
@@ -331,7 +348,7 @@ def evaluate_image_config(job: dict) -> list[dict]:
     """
     row, name, spec = job["row"], job["name"], job["spec"]
     rgb = load_image(row["path"])
-    reference = Path(row["reference"]).read_text() if row.get("reference") else None
+    reference = reference_text(row, rgb, job["ocr_upscale"])
     ref_classes = reference_class_map(rgb, job["shared"])
     regions = load_regions(row.get("regions"), rgb.shape[:2])
     base = {
@@ -495,7 +512,8 @@ def run_sweep(config: dict, out_dir: str | Path) -> Path:
 
     originals = []
     for row in rows:
-        if row.get("reference") and ocr_available():
+        # originals are scored only against real ground truth (OCR of itself is CER 0)
+        if row.get("reference") and row["reference"] != ORIGINAL_REFERENCE and ocr_available():
             rgb = load_image(row["path"])
             originals.append(
                 {"image": row["path"], "category": row["category"],

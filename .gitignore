@@ -30,3 +30,6 @@ dist/
 
 # real-image test sets (scripts/real_datasets.py rebuilds them; data/manifest_real.csv is tracked)
 data/real/
+
+# synthetic document pages (scripts/make_synthetic_docs.py rebuilds them; manifests are tracked)
+data/documents/

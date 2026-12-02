@@ -1,0 +1,55 @@
+# Work ported from the ujjwal branch (2026-12-02):
+#   * the "document" category: synthetic document pages (scripts/make_synthetic_docs.py)
+#   * the 4:4:4 ablation (adaptive vs fixed without chroma subsampling, on photos too)
+#   uv run python -m scripts.make_synthetic_docs --out data/documents --manifest data/manifest_docs.csv
+#   uv run python -m scripts.run_experiments configs/experiment_extra.toml --out results/extra/ \
+#       --skip-sensitivity --skip-qualitative
+# Codec parameters are copied verbatim from configs/experiment.toml (no re-tuning).
+
+[experiment]
+name = "extra"
+manifest = "data/manifest_extra.csv"   # test rows of data/manifest.csv (photo) + data/manifest_docs.csv
+split = "test"
+qualities = [10, 20, 30, 40, 50, 60, 70, 80, 90]
+target_bpps = [0.5, 1.0, 1.5]
+workers = 0
+ocr_upscale = 3
+configs = ["fixed", "adaptive_no_filters", "adaptive_ctx", "fixed_bilevel", "fixed_bilevel_all",
+           "fixed_444", "adaptive_444"]
+
+[codec]
+flat_activity_max = 38.868
+edge_text_edge_density_min = 0.2186
+coherence_min = 0.5346
+deblock_alpha = 40.0
+deblock_beta = 6.0
+bilateral_sigma_range = 30.0
+scale_formula = "inverse"
+bilevel_lambda_mult = 0.1
+
+[configs.fixed]
+mode = "fixed"
+
+[configs.adaptive_no_filters]
+mode = "adaptive_no_filters"
+
+[configs.adaptive_ctx]
+mode = "adaptive_no_filters"
+side_info_coding = "auto"
+
+[configs.fixed_bilevel]
+mode = "fixed"
+bilevel = true
+
+[configs.fixed_bilevel_all]
+mode = "fixed"
+bilevel = true
+bilevel_classes = "all"
+
+[configs.fixed_444]
+mode = "fixed"
+chroma_subsample = false
+
+[configs.adaptive_444]
+mode = "adaptive_no_filters"
+chroma_subsample = false

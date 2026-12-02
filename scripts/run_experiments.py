@@ -75,6 +75,12 @@ def make_tables_and_figures(config: dict, out: Path) -> None:
         tables / "bd_extensions_vs_adaptive",
         "Extensions vs plain adaptive: per-image BD-rate",
     )  # fmt: skip
+    if {"fixed_444", "adaptive_444"} <= available:  # 4:4:4 ablation (no chroma subsampling)
+        analysis.write_table(
+            analysis.bd_summary(rows, "fixed_444", ["adaptive_444"], BD_METRICS),
+            tables / "bd_444",
+            "4:4:4 ablation: adaptive vs fixed, both without chroma subsampling",
+        )
     matched = analysis.matched_table(rows, MATCHED_METRICS)
     analysis.write_table(matched, tables / "matched_bitrate", "Means at matched bitrate")
     legible = analysis.legibility(rows)
