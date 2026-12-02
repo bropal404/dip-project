@@ -341,7 +341,7 @@ def save_crops(
     if min(top, left) < 0 or h <= 0 or w <= 0:
         raise ValueError(f"invalid crop box {box}")
     n = len(images)
-    cols = min(n, 4)
+    cols = n if n < 4 else -(-n // 2)  # two rows from four panels up
     rows = -(-n // cols)
     fig = _figure(3.0 * cols, (3.0 * h / w + 0.4) * rows)
     axes = np.atleast_1d(fig.subplots(rows, cols, squeeze=False)).ravel()
@@ -350,7 +350,13 @@ def save_crops(
             raise ValueError(f"crop box {box} is outside image {label!r} {img.shape[:2]}")
         ax.imshow(img[top : top + h, left : left + w], interpolation="nearest")
         ax.set_title(label, fontsize=8, color=_INK)
-        ax.set_axis_off()
+        # 2 px black frame around the photo (line widths are in points).
+        ax.set_xticks([])
+        ax.set_yticks([])
+        for spine in ax.spines.values():
+            spine.set_visible(True)
+            spine.set_color("black")
+            spine.set_linewidth(2 * 72 / fig.dpi)
     for ax in axes[n:]:
         ax.set_axis_off()
     return _save(fig, out_path)

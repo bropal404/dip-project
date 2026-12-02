@@ -1,6 +1,6 @@
 %% =====================================================================
 %%  DIP course project report -- Adaptive DCT-Based Image Compression
-%%  Layout from template_original.tex (AIC class); aic.cls here is a local stand-in, adapted
+%%  Layout follows the AIC journal template; aic.cls here is a local stand-in, adapted
 %%  for a course report.
 %%  Build:  pdflatex final_report && bibtex final_report && pdflatex final_report && pdflatex final_report
 %%  Every number comes from the experiment outputs (results/ in the code folder).
@@ -11,6 +11,7 @@
 \usetikzlibrary{arrows.meta,positioning}
 \usepackage{mathtools}
 \usepackage{multirow}
+\usepackage{multicol}
 
 \newcommand{\todo}[1]{\textcolor{red}{\textbf{[TODO: #1]}}}
 \graphicspath{{figures/}}
@@ -19,9 +20,6 @@
 \title{Adaptive DCT-based image compression using classical activity and edge analysis}
 \aicauthor[]{Ujjwal Gupta (2024117015)}
 \aicauthor[]{Gopal Kataria (2023112006)}
-\affiliation[]{IIIT Hyderabad}
-\course{Course: Digital Image Processing \quad Instructor: Raghavendra}
-\reportdate{December 2026}
 \runningauthor{Gupta and Kataria}
 
 \begin{document}
@@ -44,29 +42,30 @@ blocks win on 107 images.
 
 \end{abstract}
 
-\tableofcontents
+\section*{\contentsname}
+\begin{multicols}{2}
+\small
+\makeatletter\@starttoc{toc}\makeatother
+\end{multicols}
 
+\newpage
 %% =====================================================================
 \section{Introduction}\label{sec:intro}
 
 \subsection{Problem}
 JPEG~\cite{itu1992t81,cloudflare_jpeg,youtube_jpeg} splits an image into $8\times8$ blocks, applies the DCT to
-each block, and divides every coefficient by the matching entry of a quantization matrix. Every block in the
-image uses the same matrix, and a single global ``quality'' number scales it. The matrix itself was designed
-from visibility experiments on photographs.
+each block, and divides the coefficients by a quantization matrix. All blocks share this matrix, and a single
+``quality'' number scales it. The matrix was designed using photographs.
 
-Many of the images we handle are not plain photographs. Screenshots, scanned documents and figures put sharp
-text, flat backgrounds and photographic regions next to each other, and one matrix cannot suit all three,
-because each reacts to quantization differently:
+But screenshots, scanned documents and figures mix sharp text, flat backgrounds and pictures, and these react
+differently to quantization:
 \begin{itemize}[leftmargin=1.4em]
-\item A step edge, such as the side of a text stroke, spreads its energy over many DCT coefficients, high
-  frequencies included. Coarse quantization of these coefficients makes the decoded edge oscillate (ringing)
-  and blurs thin strokes, so text becomes harder to read.
-\item Flat areas and smooth gradients have no detail in which errors can hide. Coarse quantization of their
-  low and mid frequencies shows up as visible $8\times8$ steps (blocking) and as banding.
-\item Texture such as grass, hair or fabric masks errors, so these blocks can be quantized more coarsely
-  before the loss becomes very visible. Texture blocks are also the most expensive to code, which makes them
-  the place to save bits.
+\item \textbf{Text and sharp edges} need many DCT coefficients, including high frequencies. Quantizing them
+  coarsely causes ringing and blurred strokes, which makes text harder to read.
+\item \textbf{Flat areas and smooth gradients} cannot hide errors. Coarse quantization shows up as visible
+  $8\times8$ blocks and banding.
+\item \textbf{Textures} such as grass, hair or fabric hide errors well. They are also expensive to code, so they
+  are the best place to save bits.
 \end{itemize}
 
 \subsection{Objective}
@@ -754,12 +753,6 @@ helps. Bi-level blocks help on text and leave photo PSNR unchanged.
 \begin{itemize}[leftmargin=1.4em]
 \item All quality measures are objective (PSNR, SSIM, MS-SSIM, GMSD, OCR). A perceptual benefit of activity
   masking, if there is one, would need a viewer study, which was not part of this project.
-\item OCR legibility is measured on synthetic text only, not on the real scans or screenshots.
-\item Only luma is adapted. Chroma always uses the fixed matrix, and $\bar A$ is computed per image.
-\item The six calibration photos turned out not to be representative of the test photos
-  (Section~\ref{sec:results}).
-\item The \texttt{.gu} container is not a JPEG file, so it is compared only with our own configurations;
-  libjpeg is a reference line, not a baseline.
 \item The Huffman tables are fixed. Per-image optimised tables would help all configurations equally.
 \item The DC difference is taken between \emph{quantized} DC values. When neighbouring blocks use different
   scales, these values are on different step sizes, so the adaptive modes pay some extra DC bits that the fixed
