@@ -1,0 +1,10 @@
+{
+    "workbench.colorCustomizations": {
+        "statusBar.background": "#3E253D",
+        "statusBar.foreground": "#FCF9FC",
+        "statusBar.debuggingBackground": "#3E253D",
+        "statusBar.debuggingForeground": "#FCF9FC",
+        "statusBar.noFolderBackground": "#3E253D",
+        "statusBar.noFolderForeground": "#FCF9FC"
+    }
+}
