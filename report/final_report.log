@@ -1,4 +1,4 @@
-This is pdfTeX, Version 3.141592653-2.6-1.40.28 (TeX Live 2025/Debian) (preloaded format=pdflatex 2026.11.16)  2 DEC 2026 20:28
+This is pdfTeX, Version 3.141592653-2.6-1.40.28 (TeX Live 2025/Debian) (preloaded format=pdflatex 2026.11.16)  2 DEC 2026 20:45
 entering extended mode
  restricted \write18 enabled.
  %&-line parsing enabled.
@@ -803,6 +803,9 @@ Package: mhsetup 2021/03/18 v1.4 programming setup (MH)
 \xmathstrut@box=\box80
 \xmathstrut@dim=\dimen322
 )
+(/usr/share/texlive/texmf-dist/tex/latex/xurl/xurl.sty
+Package: xurl 2022/01/09 v 0.10 modify URL breaks
+)
 (/usr/share/texlive/texmf-dist/tex/latex/multirow/multirow.sty
 Package: multirow 2024/11/12 v2.9 Span multiple rows of a table
 \multirow@colwidth=\skip81
@@ -810,7 +813,7 @@ Package: multirow 2024/11/12 v2.9 Span multiple rows of a table
 \multirow@dima=\skip82
 \bigstrutjot=\dimen323
 )
-LaTeX Font Info:    Trying to load font information for T1+lmr on input line 27
+LaTeX Font Info:    Trying to load font information for T1+lmr on input line 28
 .
 
 (/usr/share/texmf/tex/latex/lm/t1lmr.fd
@@ -823,31 +826,31 @@ File: l3backend-pdftex.def 2025-10-09 L3 backend support: PDF output (pdfTeX)
 (./final_report.aux)
 \openout1 = `final_report.aux'.
 
-LaTeX Font Info:    Checking defaults for OML/cmm/m/it on input line 27.
-LaTeX Font Info:    ... okay on input line 27.
-LaTeX Font Info:    Checking defaults for OMS/cmsy/m/n on input line 27.
-LaTeX Font Info:    ... okay on input line 27.
-LaTeX Font Info:    Checking defaults for OT1/cmr/m/n on input line 27.
-LaTeX Font Info:    ... okay on input line 27.
-LaTeX Font Info:    Checking defaults for T1/cmr/m/n on input line 27.
-LaTeX Font Info:    ... okay on input line 27.
-LaTeX Font Info:    Checking defaults for TS1/cmr/m/n on input line 27.
-LaTeX Font Info:    ... okay on input line 27.
-LaTeX Font Info:    Checking defaults for OMX/cmex/m/n on input line 27.
-LaTeX Font Info:    ... okay on input line 27.
-LaTeX Font Info:    Checking defaults for U/cmr/m/n on input line 27.
-LaTeX Font Info:    ... okay on input line 27.
-LaTeX Font Info:    Checking defaults for PD1/pdf/m/n on input line 27.
-LaTeX Font Info:    ... okay on input line 27.
-LaTeX Font Info:    Checking defaults for PU/pdf/m/n on input line 27.
-LaTeX Font Info:    ... okay on input line 27.
-LaTeX Info: Redefining \microtypecontext on input line 27.
-Package microtype Info: Applying patch `item' on input line 27.
-Package microtype Info: Applying patch `toc' on input line 27.
-Package microtype Info: Applying patch `eqnum' on input line 27.
-Package microtype Info: Applying patch `footnote' on input line 27.
-Package microtype Info: Applying patch `verbatim' on input line 27.
-LaTeX Info: Redefining \microtypesetup on input line 27.
+LaTeX Font Info:    Checking defaults for OML/cmm/m/it on input line 28.
+LaTeX Font Info:    ... okay on input line 28.
+LaTeX Font Info:    Checking defaults for OMS/cmsy/m/n on input line 28.
+LaTeX Font Info:    ... okay on input line 28.
+LaTeX Font Info:    Checking defaults for OT1/cmr/m/n on input line 28.
+LaTeX Font Info:    ... okay on input line 28.
+LaTeX Font Info:    Checking defaults for T1/cmr/m/n on input line 28.
+LaTeX Font Info:    ... okay on input line 28.
+LaTeX Font Info:    Checking defaults for TS1/cmr/m/n on input line 28.
+LaTeX Font Info:    ... okay on input line 28.
+LaTeX Font Info:    Checking defaults for OMX/cmex/m/n on input line 28.
+LaTeX Font Info:    ... okay on input line 28.
+LaTeX Font Info:    Checking defaults for U/cmr/m/n on input line 28.
+LaTeX Font Info:    ... okay on input line 28.
+LaTeX Font Info:    Checking defaults for PD1/pdf/m/n on input line 28.
+LaTeX Font Info:    ... okay on input line 28.
+LaTeX Font Info:    Checking defaults for PU/pdf/m/n on input line 28.
+LaTeX Font Info:    ... okay on input line 28.
+LaTeX Info: Redefining \microtypecontext on input line 28.
+Package microtype Info: Applying patch `item' on input line 28.
+Package microtype Info: Applying patch `toc' on input line 28.
+Package microtype Info: Applying patch `eqnum' on input line 28.
+Package microtype Info: Applying patch `footnote' on input line 28.
+Package microtype Info: Applying patch `verbatim' on input line 28.
+LaTeX Info: Redefining \microtypesetup on input line 28.
 Package microtype Info: Generating PDF output.
 Package microtype Info: Character protrusion enabled (level 2).
 Package microtype Info: Using default protrusion set `alltext'.
@@ -922,14 +925,14 @@ e
 Package caption Info: Begin \AtBeginDocument code.
 Package caption Info: hyperref package is loaded.
 Package caption Info: End \AtBeginDocument code.
-Package hyperref Info: Link coloring ON on input line 27.
+Package hyperref Info: Link coloring ON on input line 28.
 
 (./final_report.out) (./final_report.out)
 \@outlinefile=\write4
 \openout4 = `final_report.out'.
 
 LaTeX Font Info:    Trying to load font information for T1+lmss on input line 2
-8.
+9.
 
 (/usr/share/texmf/tex/latex/lm/t1lmss.fd
 File: t1lmss.fd 2015/05/01 v1.6.1 Font defs for Latin Modern
@@ -939,36 +942,36 @@ Package microtype Info: Loading generic protrusion settings for font family
 (microtype)             For optimal results, create family-specific settings.
 (microtype)             See the microtype manual for details.
 LaTeX Font Info:    Trying to load font information for OT1+lmr on input line 2
-8.
+9.
 
 (/usr/share/texmf/tex/latex/lm/ot1lmr.fd
 File: ot1lmr.fd 2015/05/01 v1.6.1 Font defs for Latin Modern
 )
 LaTeX Font Info:    Trying to load font information for OML+lmm on input line 2
-8.
+9.
 
 (/usr/share/texmf/tex/latex/lm/omllmm.fd
 File: omllmm.fd 2015/05/01 v1.6.1 Font defs for Latin Modern
 )
 LaTeX Font Info:    Trying to load font information for OMS+lmsy on input line 
-28.
+29.
 
 (/usr/share/texmf/tex/latex/lm/omslmsy.fd
 File: omslmsy.fd 2015/05/01 v1.6.1 Font defs for Latin Modern
 )
 LaTeX Font Info:    Trying to load font information for OMX+lmex on input line 
-28.
+29.
 
 (/usr/share/texmf/tex/latex/lm/omxlmex.fd
 File: omxlmex.fd 2015/05/01 v1.6.1 Font defs for Latin Modern
 )
 LaTeX Font Info:    External font `lmex10' loaded for size
-(Font)              <12> on input line 28.
+(Font)              <12> on input line 29.
 LaTeX Font Info:    External font `lmex10' loaded for size
-(Font)              <8> on input line 28.
+(Font)              <8> on input line 29.
 LaTeX Font Info:    External font `lmex10' loaded for size
-(Font)              <6> on input line 28.
-LaTeX Font Info:    Trying to load font information for U+msa on input line 28.
+(Font)              <6> on input line 29.
+LaTeX Font Info:    Trying to load font information for U+msa on input line 29.
 
 
 (/usr/share/texlive/texmf-dist/tex/latex/amsfonts/umsa.fd
@@ -977,7 +980,7 @@ File: umsa.fd 2013/01/14 v3.01 AMS symbols A
 (/usr/share/texlive/texmf-dist/tex/latex/microtype/mt-msa.cfg
 File: mt-msa.cfg 2006/02/04 v1.1 microtype config. file: AMS symbols (a) (RS)
 )
-LaTeX Font Info:    Trying to load font information for U+msb on input line 28.
+LaTeX Font Info:    Trying to load font information for U+msb on input line 29.
 
 
 (/usr/share/texlive/texmf-dist/tex/latex/amsfonts/umsb.fd
@@ -987,9 +990,9 @@ File: umsb.fd 2013/01/14 v3.01 AMS symbols B
 File: mt-msb.cfg 2005/06/01 v1.0 microtype config. file: AMS symbols (b) (RS)
 )
 LaTeX Font Info:    External font `lmex10' loaded for size
-(Font)              <5> on input line 28.
+(Font)              <5> on input line 29.
 LaTeX Font Info:    External font `lmex10' loaded for size
-(Font)              <9> on input line 31.
+(Font)              <9> on input line 32.
 
 (./final_report.toc
 LaTeX Font Info:    External font `lmex10' loaded for size
@@ -1005,13 +1008,13 @@ exmf/fonts/enc/dvips/lm/lm-mathsy.enc}])
 \openout5 = `final_report.toc'.
 
 LaTeX Font Info:    Trying to load font information for TS1+lmr on input line 6
-2.
+3.
 
 (/usr/share/texmf/tex/latex/lm/ts1lmr.fd
 File: ts1lmr.fd 2015/05/01 v1.6.1 Font defs for Latin Modern
 ) [2{/usr/share/texmf/fonts/enc/dvips/lm/lm-ts1.enc}]
 LaTeX Font Info:    Trying to load font information for T1+lmtt on input line 1
-08.
+09.
  (/usr/share/texmf/tex/latex/lm/t1lmtt.fd
 File: t1lmtt.fd 2015/05/01 v1.6.1 Font defs for Latin Modern
 )
@@ -1020,78 +1023,73 @@ Package microtype Info: Loading generic protrusion settings for font family
 (microtype)             For optimal results, create family-specific settings.
 (microtype)             See the microtype manual for details.
  [3{/usr/share/texmf/fonts/enc/dvips/lm/lm-mathit.enc}{/usr/share/texmf/fonts/e
-nc/dvips/lm/lm-mathex.enc}] [4] [5] [6]
-<figures/rd_y_psnr_proposal.png, id=287, 664.884pt x 260.172pt>
+nc/dvips/lm/lm-mathex.enc}] [4] [5] [6] [7]
+<figures/rd_y_psnr_proposal.png, id=312, 664.884pt x 260.172pt>
 File: figures/rd_y_psnr_proposal.png Graphic file (type png)
 <use figures/rd_y_psnr_proposal.png>
-Package pdftex.def Info: figures/rd_y_psnr_proposal.png  used on input line 443
+Package pdftex.def Info: figures/rd_y_psnr_proposal.png  used on input line 473
 .
 (pdftex.def)             Requested size: 483.69687pt x 189.2729pt.
- [7]
-<figures/bit_allocation_0p5.png, id=305, 751.608pt x 303.534pt>
+ [8 <./figures/rd_y_psnr_proposal.png>]
+<figures/bit_allocation_0p5.png, id=327, 751.608pt x 303.534pt>
 File: figures/bit_allocation_0p5.png Graphic file (type png)
 <use figures/bit_allocation_0p5.png>
-Package pdftex.def Info: figures/bit_allocation_0p5.png  used on input line 468
+Package pdftex.def Info: figures/bit_allocation_0p5.png  used on input line 498
 .
 (pdftex.def)             Requested size: 483.69687pt x 195.34024pt.
- [8 <./figures/rd_y_psnr_proposal.png>]
-<figures/side_info_overhead.png, id=319, 664.884pt x 252.945pt>
+<figures/side_info_overhead.png, id=330, 664.884pt x 252.945pt>
 File: figures/side_info_overhead.png Graphic file (type png)
 <use figures/side_info_overhead.png>
-Package pdftex.def Info: figures/side_info_overhead.png  used on input line 505
+Package pdftex.def Info: figures/side_info_overhead.png  used on input line 535
 .
 (pdftex.def)             Requested size: 362.77264pt x 138.01247pt.
-<figures/filter_effect.png, id=320, 910.602pt x 491.436pt>
+ [9 <./figures/bit_allocation_0p5.png>]
+<figures/filter_effect.png, id=343, 910.602pt x 491.436pt>
 File: figures/filter_effect.png Graphic file (type png)
 <use figures/filter_effect.png>
-Package pdftex.def Info: figures/filter_effect.png  used on input line 525.
+Package pdftex.def Info: figures/filter_effect.png  used on input line 555.
 (pdftex.def)             Requested size: 483.69687pt x 261.03723pt.
- [9 <./figures/bit_allocation_0p5.png> <./figures/side_info_overhead.png>] [10 
-<./figures/filter_effect.png>]
-<figures/legibility_bilevel.png, id=338, 693.792pt x 260.172pt>
+ [10 <./figures/side_info_overhead.png> <./figures/filter_effect.png>]
+<figures/legibility_bilevel.png, id=352, 693.792pt x 260.172pt>
 File: figures/legibility_bilevel.png Graphic file (type png)
 <use figures/legibility_bilevel.png>
-Package pdftex.def Info: figures/legibility_bilevel.png  used on input line 605
+Package pdftex.def Info: figures/legibility_bilevel.png  used on input line 635
 .
 (pdftex.def)             Requested size: 483.69687pt x 181.3847pt.
- [11 <./figures/legibility_bilevel.png>]
-<figures/real_rd_y_psnr_bilevel.png, id=349, 997.326pt x 260.172pt>
+ [11]
+<figures/real_rd_y_psnr_bilevel.png, id=362, 997.326pt x 260.172pt>
 File: figures/real_rd_y_psnr_bilevel.png Graphic file (type png)
 <use figures/real_rd_y_psnr_bilevel.png>
 Package pdftex.def Info: figures/real_rd_y_psnr_bilevel.png  used on input line
- 670.
+ 700.
 (pdftex.def)             Requested size: 483.69687pt x 126.17928pt.
-<figures/classmap_photo_kodim14.png, id=350, 505.89pt x 366.168pt>
+ [12 <./figures/legibility_bilevel.png>]
+<figures/classmap_photo_kodim14.png, id=373, 505.89pt x 366.168pt>
 File: figures/classmap_photo_kodim14.png Graphic file (type png)
 <use figures/classmap_photo_kodim14.png>
 Package pdftex.def Info: figures/classmap_photo_kodim14.png  used on input line
- 691.
+ 721.
 (pdftex.def)             Requested size: 338.58632pt x 245.07426pt.
- [12 <./figures/real_rd_y_psnr_bilevel.png>]
-<figures/crops_photo_kodim14_edge_text_0p5bpp.png, id=360, 867.24pt x 491.436pt
+<figures/crops_photo_kodim14_edge_text_0p5bpp.png, id=374, 867.24pt x 491.436pt
 >
 File: figures/crops_photo_kodim14_edge_text_0p5bpp.png Graphic file (type png)
 <use figures/crops_photo_kodim14_edge_text_0p5bpp.png>
 Package pdftex.def Info: figures/crops_photo_kodim14_edge_text_0p5bpp.png  used
- on input line 700.
+ on input line 730.
 (pdftex.def)             Requested size: 483.69687pt x 274.09998pt.
-<figures/crops_bilevel_text_synthetic_text_white_10px_1p5bpp.png, id=361, 867.2
+<figures/crops_bilevel_text_synthetic_text_white_10px_1p5bpp.png, id=375, 867.2
 4pt x 491.436pt>
 File: figures/crops_bilevel_text_synthetic_text_white_10px_1p5bpp.png Graphic f
 ile (type png)
 <use figures/crops_bilevel_text_synthetic_text_white_10px_1p5bpp.png>
 Package pdftex.def Info: figures/crops_bilevel_text_synthetic_text_white_10px_1
-p5bpp.png  used on input line 708.
+p5bpp.png  used on input line 738.
 (pdftex.def)             Requested size: 483.69687pt x 274.09998pt.
- [13 <./figures/classmap_photo_kodim14.png> <./figures/crops_photo_kodim14_edge
-_text_0p5bpp.png>] [14 <./figures/crops_bilevel_text_synthetic_text_white_10px_
-1p5bpp.png>] (./final_report.bbl [15]
-Underfull \hbox (badness 10000) in paragraph at lines 60--63
-[]\T1/lmr/m/n/10 (+20) OpenCV.  Im-age thresh-old-ing us-ing OpenCV.  [][]$\T1/
-lmtt/m/n/10 https : / / opencv . org /
- []
-
-) [16] (./final_report.aux)
+ [13 <./figures/real_rd_y_psnr_bilevel.png> <./figures/classmap_photo_kodim14.p
+ng>] [14 <./figures/crops_photo_kodim14_edge_text_0p5bpp.png> <./figures/crops_
+bilevel_text_synthetic_text_white_10px_1p5bpp.png>] [15] (./final_report.bbl [1
+6]) [17]
+(./final_report.aux)
  ***********
 LaTeX2e <2025-11-01>
 L3 programming layer <2026-01-19>
@@ -1100,11 +1098,11 @@ Package rerunfilecheck Info: File `final_report.out' has not changed.
 (rerunfilecheck)             Checksum: 55C3FE6A794D33F382D4093B7EBA2C66;4846.
  ) 
 Here is how much of TeX's memory you used:
- 29851 strings out of 469514
- 562443 string characters out of 5470071
- 985096 words of memory out of 5000000
- 57616 multiletter control sequences out of 15000+600000
- 736645 words of font info for 250 fonts, out of 8000000 for 9000
+ 29891 strings out of 469514
+ 563201 string characters out of 5470071
+ 990484 words of memory out of 5000000
+ 57640 multiletter control sequences out of 15000+600000
+ 737355 words of font info for 255 fonts, out of 8000000 for 9000
  14 hyphenation exceptions out of 8191
  113i,13n,122p,1005b,891s stack positions out of 10000i,1000n,20000p,200000b,200000s
 </usr/share/texmf/fonts/type1/public/lm/lmbx10.pfb></usr/share/texmf/fonts/ty
@@ -1122,11 +1120,12 @@ re/texmf/fonts/type1/public/lm/lmr9.pfb></usr/share/texmf/fonts/type1/public/lm
 10.pfb></usr/share/texmf/fonts/type1/public/lm/lmsy10.pfb></usr/share/texmf/fon
 ts/type1/public/lm/lmsy7.pfb></usr/share/texmf/fonts/type1/public/lm/lmsy8.pfb>
 </usr/share/texmf/fonts/type1/public/lm/lmsy9.pfb></usr/share/texmf/fonts/type1
-/public/lm/lmtt10.pfb></usr/share/texmf/fonts/type1/public/lm/lmtt8.pfb>
-Output written on final_report.pdf (16 pages, 2366419 bytes).
+/public/lm/lmtt10.pfb></usr/share/texmf/fonts/type1/public/lm/lmtt8.pfb></usr/s
+hare/texmf/fonts/type1/public/lm/lmtt9.pfb>
+Output written on final_report.pdf (17 pages, 2395511 bytes).
 PDF statistics:
- 546 PDF objects out of 1000 (max. 8388607)
- 451 compressed objects within 5 object streams
- 115 named destinations out of 1000 (max. 500000)
- 60738 words of extra memory for PDF output out of 61914 (max. 10000000)
+ 572 PDF objects out of 1000 (max. 8388607)
+ 474 compressed objects within 5 object streams
+ 118 named destinations out of 1000 (max. 500000)
+ 61250 words of extra memory for PDF output out of 61914 (max. 10000000)
 

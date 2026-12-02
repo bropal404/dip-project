@@ -71,6 +71,7 @@ Guillaume Jaume, Hazim~Kemal Ekenel, and Jean-Philippe Thiran.
 \newblock {FUNSD}: A dataset for form understanding in noisy scanned documents.
 \newblock In \emph{ICDAR Workshop on Open Services and Tools for Document
   Analysis}, 2019.
+\newblock URL \url{https://guillaumejaume.github.io/FUNSD/}.
 
 \bibitem[Pfitzmann et~al.(2022)Pfitzmann, Auer, Dolfi, Nassar, and
   Staar]{pfitzmann2022doclaynet}
@@ -80,6 +81,8 @@ Birgit Pfitzmann, Christoph Auer, Michele Dolfi, Ahmed~S. Nassar, and Peter
   segmentation.
 \newblock In \emph{Proceedings of the 28th ACM SIGKDD Conference on Knowledge
   Discovery and Data Mining}, 2022.
+\newblock URL
+  \url{https://huggingface.co/datasets/pierreguillou/DocLayNet-small}.
 
 \bibitem[{OS-Copilot}()]{screenspotv2}
 {OS-Copilot}.
